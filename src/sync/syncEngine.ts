@@ -5,7 +5,8 @@
  * with retry tracking and graceful offline degradation.
  */
 
-import { getDatabase } from '../db/database';
+import { Platform } from 'react-native';
+import { getDatabase } from '../db/nativeDb';
 import { getSupabaseClient } from '../services/supabase';
 
 export interface SyncResult {
@@ -25,6 +26,7 @@ const ENTITY_TABLE_MAP: Record<string, string> = {
 };
 
 export async function getPendingSyncCount(): Promise<number> {
+  if (Platform.OS === 'web') return 0;
   const db = await getDatabase();
   const row = await db.getFirstAsync<{ cnt: number }>(`SELECT COUNT(*) as cnt FROM sync_queue`);
   return row?.cnt ?? 0;

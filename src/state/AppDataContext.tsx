@@ -4,8 +4,10 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import type {
@@ -17,8 +19,8 @@ import type {
   RecurringTemplate,
   Transaction,
 } from '../types/domain';
-import { getDatabase } from '../db/database';
 import {
+  getDatabase,
   commitTransactionBatchAtomic,
   createTransactionAtomic,
   deleteTransactionAtomic,
@@ -36,7 +38,19 @@ import {
   upsertExchangeRate,
   upsertLedger,
   upsertRecurringTemplate,
-} from '../db/repositories';
+} from '../db/nativeDb';
+import {
+  readWebSnapshot,
+  webCreateTransactions,
+  webDeleteTransaction,
+  webMarkPlannedPosted,
+  webUndoBatch,
+  webUpsertAccount,
+  webUpsertBudget,
+  webUpsertExchangeRate,
+  webUpsertLedger,
+  webUpsertRecurring,
+} from '../db/webStore';
 import {
   getEntitlementState,
   setDevProEnabled,
@@ -114,8 +128,25 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     planLabel: 'LiteSpend Free',
   });
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
+  const useWebFallbackRef = useRef<boolean>(Platform.OS === 'web');
 
   const loadForLedger = useCallback(async (ledgerId: string) => {
+    if (useWebFallbackRef.current) {
+      const snap = await readWebSnapshot();
+      setLedgers(snap.ledgers.filter((l) => l.deletedAt === null));
+      setAccounts(snap.accounts.filter((a) => a.deletedAt === null && a.ledgerId === ledgerId));
+      setCategories(snap.categories.filter((c) => c.deletedAt === null));
+      setTransactions(
+        snap.transactions.filter((t) => t.deletedAt === null && t.ledgerId === ledgerId)
+      );
+      setBudgets(snap.budgets.filter((b) => b.deletedAt === null && b.ledgerId === ledgerId));
+      setRecurringTemplates(
+        snap.recurringTemplates.filter((r) => r.deletedAt === null && r.ledgerId === ledgerId)
+      );
+      setExchangeRates(snap.exchangeRates);
+      return;
+    }
+
     const db = await getDatabase();
     const [
       loadedLedgers,
@@ -148,12 +179,19 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     let mounted = true;
     (async () => {
       try {
-        const db = await getDatabase();
-        const [onboardedVal, savedLedgerId, ent, loadedLedgers] = await Promise.all([
+        let loadedLedgers: Ledger[] = [];
+        if (useWebFallbackRef.current) {
+          const snap = await readWebSnapshot();
+          loadedLedgers = snap.ledgers.filter((l) => l.deletedAt === null);
+        } else {
+          const db = await getDatabase();
+          loadedLedgers = await listLedgers(db);
+        }
+
+        const [onboardedVal, savedLedgerId, ent] = await Promise.all([
           AsyncStorage.getItem(STORAGE_KEY_ONBOARDED),
           AsyncStorage.getItem(STORAGE_KEY_ACTIVE_LEDGER),
           getEntitlementState(),
-          listLedgers(db),
         ]);
 
         if (!mounted) return;
@@ -191,8 +229,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const addTransaction = useCallback(
     async (tx: Transaction) => {
-      const db = await getDatabase();
-      await createTransactionAtomic(db, tx);
+      if (useWebFallbackRef.current) {
+        await webCreateTransactions([tx]);
+      } else {
+        const db = await getDatabase();
+        await createTransactionAtomic(db, tx);
+      }
       await loadForLedger(activeLedgerId);
     },
     [activeLedgerId, loadForLedger]
@@ -201,10 +243,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const commitBatch = useCallback(
     async (batch: Transaction[], summaryText: string) => {
       if (batch.length === 0) return;
-      const db = await getDatabase();
       const batchId = batch[0].batchId ?? createId('batch');
       const normalized = batch.map((tx) => ({ ...tx, batchId }));
-      await commitTransactionBatchAtomic(db, normalized);
+      if (useWebFallbackRef.current) {
+        await webCreateTransactions(normalized);
+      } else {
+        const db = await getDatabase();
+        await commitTransactionBatchAtomic(db, normalized);
+      }
       await loadForLedger(activeLedgerId);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setUndoToast({ batchId, count: normalized.length, summaryText });
@@ -214,8 +260,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const undoLastBatch = useCallback(async () => {
     if (!undoToast) return;
-    const db = await getDatabase();
-    await undoBatchAtomic(db, undoToast.batchId);
+    if (useWebFallbackRef.current) {
+      await webUndoBatch(undoToast.batchId);
+    } else {
+      const db = await getDatabase();
+      await undoBatchAtomic(db, undoToast.batchId);
+    }
     setUndoToast(null);
     await loadForLedger(activeLedgerId);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -225,8 +275,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteTransaction = useCallback(
     async (id: string) => {
-      const db = await getDatabase();
-      await deleteTransactionAtomic(db, id);
+      if (useWebFallbackRef.current) {
+        await webDeleteTransaction(id);
+      } else {
+        const db = await getDatabase();
+        await deleteTransactionAtomic(db, id);
+      }
       await loadForLedger(activeLedgerId);
     },
     [activeLedgerId, loadForLedger]
@@ -234,8 +288,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const markPlannedPosted = useCallback(
     async (id: string) => {
-      const db = await getDatabase();
-      await markPlannedTransactionPostedAtomic(db, id);
+      if (useWebFallbackRef.current) {
+        await webMarkPlannedPosted(id);
+      } else {
+        const db = await getDatabase();
+        await markPlannedTransactionPostedAtomic(db, id);
+      }
       await loadForLedger(activeLedgerId);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     },
@@ -244,8 +302,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const saveAccount = useCallback(
     async (account: Account) => {
-      const db = await getDatabase();
-      await upsertAccount(db, account);
+      if (useWebFallbackRef.current) {
+        await webUpsertAccount(account);
+      } else {
+        const db = await getDatabase();
+        await upsertAccount(db, account);
+      }
       await loadForLedger(activeLedgerId);
     },
     [activeLedgerId, loadForLedger]
@@ -253,8 +315,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const saveLedger = useCallback(
     async (ledger: Ledger) => {
-      const db = await getDatabase();
-      await upsertLedger(db, ledger);
+      if (useWebFallbackRef.current) {
+        await webUpsertLedger(ledger);
+      } else {
+        const db = await getDatabase();
+        await upsertLedger(db, ledger);
+      }
       await loadForLedger(activeLedgerId);
     },
     [activeLedgerId, loadForLedger]
@@ -262,8 +328,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const saveBudget = useCallback(
     async (budget: Budget) => {
-      const db = await getDatabase();
-      await upsertBudget(db, budget);
+      if (useWebFallbackRef.current) {
+        await webUpsertBudget(budget);
+      } else {
+        const db = await getDatabase();
+        await upsertBudget(db, budget);
+      }
       await loadForLedger(activeLedgerId);
     },
     [activeLedgerId, loadForLedger]
@@ -271,8 +341,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const saveRecurringTemplate = useCallback(
     async (tpl: RecurringTemplate) => {
-      const db = await getDatabase();
-      await upsertRecurringTemplate(db, tpl);
+      if (useWebFallbackRef.current) {
+        await webUpsertRecurring(tpl);
+      } else {
+        const db = await getDatabase();
+        await upsertRecurringTemplate(db, tpl);
+      }
       await loadForLedger(activeLedgerId);
     },
     [activeLedgerId, loadForLedger]
@@ -280,8 +354,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const saveExchangeRate = useCallback(
     async (rate: ExchangeRate) => {
-      const db = await getDatabase();
-      await upsertExchangeRate(db, rate);
+      if (useWebFallbackRef.current) {
+        await webUpsertExchangeRate(rate);
+      } else {
+        const db = await getDatabase();
+        await upsertExchangeRate(db, rate);
+      }
       await loadForLedger(activeLedgerId);
     },
     [activeLedgerId, loadForLedger]
@@ -306,8 +384,55 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         color: string;
       }>;
     }) => {
-      const db = await getDatabase();
       const now = Date.now();
+      if (useWebFallbackRef.current) {
+        const snap = await readWebSnapshot();
+        const existingLedgers = snap.ledgers.filter((l) => l.deletedAt === null);
+        const personal = existingLedgers[0] ?? {
+          id: 'ledger_personal',
+          name: 'Personal',
+          currency: params.currency,
+          icon: 'book-open',
+          isDefault: true,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        };
+        await webUpsertLedger({ ...personal, currency: params.currency, updatedAt: now });
+        const existingAccs = snap.accounts.filter(
+          (a) => a.deletedAt === null && a.ledgerId === personal.id
+        );
+        if (existingAccs.length === 0) {
+          for (let i = 0; i < params.starterAccounts.length; i++) {
+            const item = params.starterAccounts[i];
+            await webUpsertAccount({
+              id: createId('acc'),
+              ledgerId: personal.id,
+              name: item.name,
+              type: item.type,
+              currency: params.currency,
+              balanceMinor: item.balanceMinor,
+              statementDay: item.statementDay ?? null,
+              dueDay: item.dueDay ?? null,
+              creditLimitMinor: item.creditLimitMinor ?? null,
+              isPrimary: i === 0,
+              icon: item.icon,
+              color: item.color,
+              createdAt: now + i,
+              updatedAt: now + i,
+              deletedAt: null,
+            });
+          }
+        }
+        await AsyncStorage.setItem(STORAGE_KEY_ONBOARDED, 'true');
+        await AsyncStorage.setItem(STORAGE_KEY_ACTIVE_LEDGER, personal.id);
+        setActiveLedgerIdState(personal.id);
+        setHasCompletedOnboarding(true);
+        await loadForLedger(personal.id);
+        return;
+      }
+
+      const db = await getDatabase();
       const existingLedgers = await listLedgers(db);
       const personal = existingLedgers[0] ?? {
         id: 'ledger_personal',
