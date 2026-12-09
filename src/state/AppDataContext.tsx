@@ -56,6 +56,13 @@ import {
   setDevProEnabled,
   type EntitlementState,
 } from '../services/entitlements';
+import {
+  clearAuthSession,
+  exchangeGoogleTokenForSession,
+  getStoredAuthSession,
+  type AuthSession,
+} from '../services/googleAuth';
+import { syncWithNeonDb, type NeonSyncResult } from '../sync/neonSyncEngine';
 import { createId } from '../utils/id';
 
 const STORAGE_KEY_ONBOARDED = '@litespend/onboarded_v1';
@@ -79,9 +86,13 @@ interface AppDataContextValue {
   recurringTemplates: RecurringTemplate[];
   exchangeRates: ExchangeRate[];
   entitlement: EntitlementState;
+  authSession: AuthSession | null;
   undoToast: UndoToastState | null;
   setActiveLedgerId: (ledgerId: string) => void;
   refreshAll: () => Promise<void>;
+  signInWithGoogle: (params: { idToken?: string; accessToken?: string }) => Promise<AuthSession>;
+  signOutGoogle: () => Promise<void>;
+  syncNow: () => Promise<NeonSyncResult>;
   addTransaction: (tx: Transaction) => Promise<void>;
   commitBatch: (transactions: Transaction[], summaryText: string) => Promise<void>;
   undoLastBatch: () => Promise<void>;
@@ -127,6 +138,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     source: 'free',
     planLabel: 'LiteSpend Free',
   });
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
   const useWebFallbackRef = useRef<boolean>(Platform.OS === 'web');
 
@@ -188,10 +200,11 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           loadedLedgers = await listLedgers(db);
         }
 
-        const [onboardedVal, savedLedgerId, ent] = await Promise.all([
+        const [onboardedVal, savedLedgerId, ent, storedAuth] = await Promise.all([
           AsyncStorage.getItem(STORAGE_KEY_ONBOARDED),
           AsyncStorage.getItem(STORAGE_KEY_ACTIVE_LEDGER),
           getEntitlementState(),
+          getStoredAuthSession(),
         ]);
 
         if (!mounted) return;
@@ -203,6 +216,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         setActiveLedgerIdState(resolvedLedgerId);
         setHasCompletedOnboarding(onboardedVal === 'true');
         setEntitlement(ent);
+        setAuthSession(storedAuth);
         await loadForLedger(resolvedLedgerId);
       } finally {
         if (mounted) setIsReady(true);
@@ -370,6 +384,24 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     setEntitlement(next);
   }, []);
 
+  const signInWithGoogle = useCallback(
+    async (params: { idToken?: string; accessToken?: string }) => {
+      const session = await exchangeGoogleTokenForSession(params);
+      setAuthSession(session);
+      return session;
+    },
+    []
+  );
+
+  const signOutGoogle = useCallback(async () => {
+    await clearAuthSession();
+    setAuthSession(null);
+  }, []);
+
+  const syncNow = useCallback(async () => {
+    return syncWithNeonDb();
+  }, []);
+
   const completeOnboarding = useCallback(
     async (params: {
       currency: string;
@@ -502,9 +534,13 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       recurringTemplates,
       exchangeRates,
       entitlement,
+      authSession,
       undoToast,
       setActiveLedgerId,
       refreshAll,
+      signInWithGoogle,
+      signOutGoogle,
+      syncNow,
       addTransaction,
       commitBatch,
       undoLastBatch,
@@ -531,9 +567,13 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       recurringTemplates,
       exchangeRates,
       entitlement,
+      authSession,
       undoToast,
       setActiveLedgerId,
       refreshAll,
+      signInWithGoogle,
+      signOutGoogle,
+      syncNow,
       addTransaction,
       commitBatch,
       undoLastBatch,

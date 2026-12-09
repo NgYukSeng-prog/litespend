@@ -355,8 +355,43 @@ export function validateVoiceParseResponse(raw: unknown): VoiceParseResponse {
 export async function parseVoiceTransactions(
   input: VoiceParseInput
 ): Promise<{ response: VoiceParseResponse; source: 'edge_gemini' | 'local_fallback' }> {
+  const neonApiUrl = process.env.EXPO_PUBLIC_NEON_API_URL;
   const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+
+  const requestBody = JSON.stringify({
+    audio_base64: input.audioBase64,
+    audio_mime_type: input.audioMimeType,
+    transcript: input.transcript,
+    categories: input.categories.map((c) => ({ name: c.name, kind: c.kind })),
+    accounts: input.accounts.map((a) => ({
+      name: a.name,
+      type: a.type,
+      currency: a.currency,
+    })),
+    default_currency: input.defaultCurrency,
+    current_date: input.currentDateIso,
+  });
+
+  if (neonApiUrl) {
+    try {
+      const endpoint = `${neonApiUrl.replace(/\/$/, '')}/api/voice-parse`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: requestBody,
+      });
+      if (res.ok) {
+        const json = await res.json();
+        return {
+          response: validateVoiceParseResponse(json),
+          source: 'edge_gemini',
+        };
+      }
+    } catch {
+      // Fall through to Supabase or local parser
+    }
+  }
 
   if (supabaseUrl && supabaseAnonKey) {
     try {
@@ -367,19 +402,7 @@ export async function parseVoiceTransactions(
           'Content-Type': 'application/json',
           Authorization: `Bearer ${supabaseAnonKey}`,
         },
-        body: JSON.stringify({
-          audio_base64: input.audioBase64,
-          audio_mime_type: input.audioMimeType,
-          transcript: input.transcript,
-          categories: input.categories.map((c) => ({ name: c.name, kind: c.kind })),
-          accounts: input.accounts.map((a) => ({
-            name: a.name,
-            type: a.type,
-            currency: a.currency,
-          })),
-          default_currency: input.defaultCurrency,
-          current_date: input.currentDateIso,
-        }),
+        body: requestBody,
       });
 
       if (res.ok) {

@@ -1,12 +1,13 @@
 import React, { useCallback } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Delete } from 'lucide-react-native';
+import { Check, Delete } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useTheme } from '../theme/ThemeContext';
 
 interface QuickCalculatorKeypadProps {
   expression: string;
   onChangeExpression: (next: string) => void;
+  onDone?: () => void;
 }
 
 /**
@@ -17,7 +18,6 @@ export function evaluateCalculatorExpression(raw: string): number | null {
   const cleaned = raw.replace(/×/g, '*').replace(/÷/g, '/').replace(/\s+/g, '');
   if (!cleaned || !/^[0-9.+\-*/]+$/.test(cleaned)) return null;
 
-  // Tokenize numbers and operators
   const tokens: Array<number | string> = [];
   let numBuf = '';
   for (let i = 0; i < cleaned.length; i++) {
@@ -48,7 +48,6 @@ export function evaluateCalculatorExpression(raw: string): number | null {
     return null;
   }
 
-  // Pass 1: * and /
   const pass1: Array<number | string> = [tokens[0]];
   for (let i = 1; i < tokens.length; i += 2) {
     const op = tokens[i];
@@ -62,7 +61,6 @@ export function evaluateCalculatorExpression(raw: string): number | null {
     }
   }
 
-  // Pass 2: + and -
   let total = pass1[0] as number;
   for (let i = 1; i < pass1.length; i += 2) {
     const op = pass1[i];
@@ -74,17 +72,17 @@ export function evaluateCalculatorExpression(raw: string): number | null {
   return Math.round(total * 100) / 100;
 }
 
-const KEYS = [
+const ROWS = [
   ['7', '8', '9', '÷'],
   ['4', '5', '6', '×'],
   ['1', '2', '3', '-'],
   ['.', '0', '⌫', '+'],
-  ['C', '='],
 ] as const;
 
 export function QuickCalculatorKeypad({
   expression,
   onChangeExpression,
+  onDone,
 }: QuickCalculatorKeypadProps) {
   const { theme } = useTheme();
 
@@ -126,9 +124,57 @@ export function QuickCalculatorKeypad({
     [expression, onChangeExpression]
   );
 
+  const hasOperator = /[+\-×÷]/.test(expression);
+
   return (
-    <View style={[styles.container, { backgroundColor: theme.colors.surfaceMuted, borderRadius: theme.radii.card }]}>
-      {KEYS.slice(0, 4).map((row, rowIdx) => (
+    <View
+      style={[
+        styles.dock,
+        {
+          backgroundColor: theme.colors.surfaceMuted,
+          borderTopColor: theme.colors.border,
+        },
+      ]}
+    >
+      {/* Keyboard Header Strip */}
+      <View style={styles.topStrip}>
+        <Pressable
+          onPress={() => handlePress('C')}
+          style={[styles.stripBtn, { backgroundColor: theme.colors.surface }]}
+        >
+          <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.danger }}>
+            Clear
+          </Text>
+        </Pressable>
+
+        <Text style={{ fontSize: 11, fontWeight: '700', color: theme.colors.textMuted }}>
+          Calculator Keyboard
+        </Text>
+
+        {hasOperator ? (
+          <Pressable
+            onPress={() => handlePress('=')}
+            style={[styles.stripBtn, { backgroundColor: theme.colors.accent }]}
+          >
+            <Check size={13} color={theme.colors.accentText} />
+            <Text style={{ fontSize: 12, fontWeight: '800', color: theme.colors.accentText }}>
+              = Apply
+            </Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            onPress={onDone}
+            style={[styles.stripBtn, { backgroundColor: theme.colors.surface }]}
+          >
+            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.accent }}>
+              Hide
+            </Text>
+          </Pressable>
+        )}
+      </View>
+
+      {/* 4x4 Compact Phone Keypad Grid */}
+      {ROWS.map((row, rowIdx) => (
         <View key={rowIdx} style={styles.row}>
           {row.map((key) => {
             const isOp = ['+', '-', '×', '÷'].includes(key);
@@ -140,13 +186,13 @@ export function QuickCalculatorKeypad({
                   styles.key,
                   {
                     backgroundColor: isOp ? theme.colors.accentSoft : theme.colors.surface,
-                    borderRadius: theme.radii.button,
-                    opacity: pressed ? 0.7 : 1,
+                    borderRadius: theme.radii.input,
+                    opacity: pressed ? 0.65 : 1,
                   },
                 ]}
               >
                 {key === '⌫' ? (
-                  <Delete size={18} color={theme.colors.textPrimary} />
+                  <Delete size={19} color={theme.colors.textPrimary} />
                 ) : (
                   <Text
                     style={[
@@ -162,44 +208,32 @@ export function QuickCalculatorKeypad({
           })}
         </View>
       ))}
-      <View style={styles.row}>
-        <Pressable
-          onPress={() => handlePress('C')}
-          style={({ pressed }) => [
-            styles.key,
-            {
-              flex: 1,
-              backgroundColor: theme.colors.surface,
-              borderRadius: theme.radii.button,
-              opacity: pressed ? 0.7 : 1,
-            },
-          ]}
-        >
-          <Text style={[styles.keyText, { color: theme.colors.danger }]}>Clear</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => handlePress('=')}
-          style={({ pressed }) => [
-            styles.key,
-            {
-              flex: 2,
-              backgroundColor: theme.colors.accent,
-              borderRadius: theme.radii.button,
-              opacity: pressed ? 0.8 : 1,
-            },
-          ]}
-        >
-          <Text style={[styles.keyText, { color: theme.colors.accentText }]}>= Calculate</Text>
-        </Pressable>
-      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    padding: 8,
+  dock: {
+    borderTopWidth: 1,
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    paddingBottom: 10,
     gap: 6,
+  },
+  topStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+    marginBottom: 2,
+  },
+  stripBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
   },
   row: {
     flexDirection: 'row',
@@ -212,7 +246,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   keyText: {
-    fontSize: 17,
+    fontSize: 19,
     fontWeight: '600',
   },
 });

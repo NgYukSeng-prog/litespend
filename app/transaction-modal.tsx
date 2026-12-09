@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,11 +12,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { Calculator, Hash, X } from 'lucide-react-native';
+import { Calculator, ChevronDown, ChevronUp, Hash, X } from 'lucide-react-native';
 import { useTheme } from '../src/theme/ThemeContext';
 import { useAppData } from '../src/state/AppDataContext';
 import {
   convertMinorUnits,
+  formatMoney,
   getCurrencyInfo,
   toMinorUnits,
 } from '../src/domain/accounting/money';
@@ -28,11 +30,11 @@ import {
 } from '../src/components/QuickCalculatorKeypad';
 import { CategoryIcon } from '../src/components/CategoryIcon';
 
-const TX_TYPES: Array<{ type: TransactionType; label: string }> = [
+const TX_TYPES: Array<{ type: TransactionType; label: string; hint?: string }> = [
   { type: 'expense', label: 'Expense' },
   { type: 'income', label: 'Income' },
-  { type: 'transfer', label: 'Transfer' },
-  { type: 'reimbursement', label: 'Reimburse' },
+  { type: 'transfer', label: 'Transfer', hint: 'Move money between your own wallets without affecting spending charts.' },
+  { type: 'reimbursement', label: 'Split Back', hint: 'Friend paid you back? Reduces spending in that category instead of inflating income.' },
 ];
 
 export default function TransactionModal() {
@@ -42,7 +44,10 @@ export default function TransactionModal() {
 
   const [type, setType] = useState<TransactionType>('expense');
   const [amountExpr, setAmountExpr] = useState('');
+  // Calculator opens docked at the bottom like a phone keyboard
   const [showKeypad, setShowKeypad] = useState(true);
+  const [showMore, setShowMore] = useState(false);
+
   const [accountId, setAccountId] = useState<string>(accounts[0]?.id ?? '');
   const [toAccountId, setToAccountId] = useState<string>(accounts[1]?.id ?? '');
   const [feeStr, setFeeStr] = useState('0');
@@ -50,7 +55,6 @@ export default function TransactionModal() {
   const [categoryId, setCategoryId] = useState<string>(
     categories.find((c) => c.kind === 'expense')?.id ?? ''
   );
-  // Always-visible Note/Memo field
   const [note, setNote] = useState('');
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState('');
@@ -79,6 +83,17 @@ export default function TransactionModal() {
     return categories.filter((c) => c.kind === 'expense');
   }, [categories, type]);
 
+  const evaluatedPreview = useMemo(
+    () => evaluateCalculatorExpression(amountExpr),
+    [amountExpr]
+  );
+  const hasMathOperator = /[+\-×÷]/.test(amountExpr);
+
+  const openCalculatorKeyboard = () => {
+    Keyboard.dismiss();
+    setShowKeypad(true);
+  };
+
   const handleTypeChange = (next: TransactionType) => {
     setType(next);
     if (next === 'income') {
@@ -102,15 +117,16 @@ export default function TransactionModal() {
   const handleSave = async () => {
     const evaluated = evaluateCalculatorExpression(amountExpr);
     if (evaluated === null || evaluated <= 0) {
-      Alert.alert('Invalid Amount', 'Please enter a positive amount.');
+      Alert.alert('Enter an Amount', 'Use the calculator keyboard below to enter an amount.');
+      openCalculatorKeyboard();
       return;
     }
     if (!sourceAccount) {
-      Alert.alert('No Account', 'Please create an account first.');
+      Alert.alert('No Account', 'Please create a wallet/account first.');
       return;
     }
     if (type === 'transfer' && (!destAccount || destAccount.id === sourceAccount.id)) {
-      Alert.alert('Invalid Transfer', 'Select two different accounts for a transfer.');
+      Alert.alert('Select Destination Wallet', 'Choose two different wallets for a transfer.');
       return;
     }
 
@@ -152,17 +168,26 @@ export default function TransactionModal() {
     }
   };
 
+  const activeTypeMeta = TX_TYPES.find((t) => t.type === type);
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]} edges={['top', 'bottom']}>
+      {/* Top Bar */}
       <View style={styles.header}>
-        <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Log Transaction</Text>
-        <Pressable onPress={() => router.back()} hitSlop={8}>
+        <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Add Record</Text>
+        <Pressable onPress={() => router.back()} hitSlop={10}>
           <X size={22} color={theme.colors.textPrimary} />
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        {/* 4-Type Double-Entry Selector */}
+      {/* Scrollable Form Body */}
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {/* 1. Simple Type Tabs */}
         <View
           style={[
             styles.segmentBar,
@@ -197,125 +222,145 @@ export default function TransactionModal() {
           })}
         </View>
 
-        {type === 'reimbursement' && (
-          <View style={[styles.infoBanner, { backgroundColor: theme.colors.reimbursementSoft }]}>
-            <Text style={{ fontSize: 12, color: theme.colors.reimbursement, fontWeight: '600' }}>
-              Reimbursements increase your account balance and offset net spending in the chosen category instead of inflating Income.
+        {activeTypeMeta?.hint && (
+          <View style={[styles.infoBanner, { backgroundColor: theme.colors.surfaceElevated }]}>
+            <Text style={{ fontSize: 12, color: theme.colors.textSecondary }}>
+              {activeTypeMeta.hint}
             </Text>
           </View>
         )}
 
-        {/* Amount Display + Keypad Toggle */}
-        <View
+        {/* 2. Hero Amount Display (Tapping opens/focuses fixed bottom calculator keyboard) */}
+        <Pressable
+          onPress={openCalculatorKeyboard}
           style={[
             styles.amountBox,
             {
               backgroundColor: theme.colors.surface,
-              borderColor: theme.colors.border,
+              borderColor: showKeypad ? theme.colors.accent : theme.colors.border,
+              borderWidth: showKeypad ? 1.8 : 1,
               borderRadius: theme.radii.card,
             },
           ]}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, flex: 1 }}>
-            <Text style={{ fontSize: 22, fontWeight: '700', color: theme.colors.textMuted }}>
-              {currencyInfo.symbol}
-            </Text>
-            <Text
-              style={{ fontSize: 32, fontWeight: '800', color: theme.colors.textPrimary }}
-              numberOfLines={1}
-            >
-              {amountExpr || '0.00'}
-            </Text>
+          <View style={{ flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
+              <Text style={{ fontSize: 22, fontWeight: '700', color: theme.colors.textMuted }}>
+                {currencyInfo.symbol}
+              </Text>
+              <Text
+                style={{ fontSize: 32, fontWeight: '800', color: theme.colors.textPrimary }}
+                numberOfLines={1}
+              >
+                {amountExpr || '0.00'}
+              </Text>
+            </View>
+            {hasMathOperator && evaluatedPreview !== null && (
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.accent, marginTop: 2 }}>
+                = {formatMoney(toMinorUnits(evaluatedPreview, currency), currency)}
+              </Text>
+            )}
           </View>
-          <Pressable
-            onPress={() => setShowKeypad((v) => !v)}
-            style={[styles.keypadToggle, { backgroundColor: theme.colors.surfaceMuted }]}
-          >
-            <Calculator size={18} color={theme.colors.accent} />
-          </Pressable>
-        </View>
 
-        {/* Always-Visible Note / Memo & Inline #Tag Chips */}
-        <View style={{ gap: 8 }}>
-          <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
-            Note / Merchant (Always Visible)
-          </Text>
-          <TextInput
-            value={note}
-            onChangeText={setNote}
-            placeholder="e.g., Team lunch at Nando's, split 3 ways"
-            placeholderTextColor={theme.colors.textMuted}
+          <Pressable
+            onPress={() => {
+              if (showKeypad) {
+                setShowKeypad(false);
+              } else {
+                openCalculatorKeyboard();
+              }
+            }}
             style={[
-              styles.input,
+              styles.keypadToggle,
               {
-                backgroundColor: theme.colors.surface,
-                borderColor: theme.colors.border,
-                color: theme.colors.textPrimary,
-                borderRadius: theme.radii.input,
+                backgroundColor: showKeypad
+                  ? theme.colors.accent
+                  : theme.colors.surfaceMuted,
               },
             ]}
-          />
+          >
+            <Calculator
+              size={18}
+              color={showKeypad ? theme.colors.accentText : theme.colors.accent}
+            />
+          </Pressable>
+        </Pressable>
 
-          <View style={styles.tagInputRow}>
-            <View
-              style={[
-                styles.tagInputBox,
-                {
-                  backgroundColor: theme.colors.surface,
-                  borderColor: theme.colors.border,
-                  borderRadius: theme.radii.pill,
-                },
-              ]}
+        {/* 3. Always-Visible Note / Description */}
+        <TextInput
+          value={note}
+          onChangeText={setNote}
+          onFocus={() => setShowKeypad(false)}
+          placeholder="What was this for? (e.g. Coffee, Lunch, Grab ride)"
+          placeholderTextColor={theme.colors.textMuted}
+          style={[
+            styles.input,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+              color: theme.colors.textPrimary,
+              borderRadius: theme.radii.input,
+            },
+          ]}
+        />
+
+        {/* 4. Category Picker (Horizontal clean pills) */}
+        {type !== 'transfer' && (
+          <View style={{ gap: 8 }}>
+            <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
+              {type === 'reimbursement' ? 'Category Being Split Back' : 'Category'}
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8 }}
             >
-              <Hash size={14} color={theme.colors.textMuted} />
-              <TextInput
-                value={tagInput}
-                onChangeText={setTagInput}
-                onSubmitEditing={addTag}
-                placeholder="Add #tag (e.g. tokyo, work)"
-                placeholderTextColor={theme.colors.textMuted}
-                style={{ flex: 1, color: theme.colors.textPrimary, fontSize: 13 }}
-              />
-            </View>
-            <Pressable
-              onPress={addTag}
-              style={[
-                styles.addTagBtn,
-                { backgroundColor: theme.colors.accentSoft, borderRadius: theme.radii.pill },
-              ]}
-            >
-              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.accent }}>
-                + Tag
-              </Text>
-            </Pressable>
+              {visibleCategories.map((cat) => {
+                const active = cat.id === categoryId;
+                return (
+                  <Pressable
+                    key={cat.id}
+                    onPress={() => setCategoryId(cat.id)}
+                    style={[
+                      styles.catChip,
+                      {
+                        backgroundColor: active ? `${cat.color}26` : theme.colors.surface,
+                        borderColor: active ? cat.color : theme.colors.border,
+                        borderRadius: theme.radii.pill,
+                      },
+                    ]}
+                  >
+                    <CategoryIcon name={cat.icon} size={14} color={cat.color} />
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        fontWeight: '700',
+                        color: theme.colors.textPrimary,
+                      }}
+                    >
+                      {cat.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </View>
+        )}
 
-          {tags.length > 0 && (
-            <View style={styles.chipWrap}>
-              {tags.map((t) => (
-                <Pressable
-                  key={t}
-                  onPress={() => setTags((prev) => prev.filter((x) => x !== t))}
-                  style={[
-                    styles.tagPill,
-                    { backgroundColor: theme.colors.accentSoft, borderRadius: theme.radii.pill },
-                  ]}
-                >
-                  <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.accent }}>
-                    #{t} ×
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
-        </View>
-
-        {/* Account Selection */}
-        <View style={{ gap: 6 }}>
+        {/* 5. Wallet / Account Picker */}
+        <View style={{ gap: 8 }}>
           <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
-            {type === 'transfer' ? 'From Account' : type === 'expense' ? 'Paid From Account' : 'Deposit Into Account'}
+            {type === 'transfer'
+              ? 'From Wallet'
+              : type === 'expense'
+              ? 'Paid With'
+              : 'Received In'}
           </Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8 }}
+          >
             {accounts.map((acc) => {
               const active = acc.id === sourceAccount?.id;
               return (
@@ -338,7 +383,7 @@ export default function TransactionModal() {
                       color: active ? theme.colors.accentText : theme.colors.textPrimary,
                     }}
                   >
-                    {acc.name} ({acc.currency})
+                    {acc.name}
                   </Text>
                 </Pressable>
               );
@@ -347,9 +392,13 @@ export default function TransactionModal() {
         </View>
 
         {type === 'transfer' && (
-          <View style={{ gap: 10 }}>
-            <Text style={[styles.label, { color: theme.colors.textSecondary }]}>To Account</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          <View style={{ gap: 8 }}>
+            <Text style={[styles.label, { color: theme.colors.textSecondary }]}>To Wallet</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8 }}
+            >
               {accounts
                 .filter((a) => a.id !== sourceAccount?.id)
                 .map((acc) => {
@@ -374,46 +423,172 @@ export default function TransactionModal() {
                           color: active ? '#FFFFFF' : theme.colors.textPrimary,
                         }}
                       >
-                        {acc.name} ({acc.currency})
+                        {acc.name}
                       </Text>
                     </Pressable>
                   );
                 })}
             </ScrollView>
+          </View>
+        )}
 
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
-                  Transfer Fee ({currency})
+        {/* 6. Simple Date Quick Chips + Collapsible "More Options" */}
+        <View style={styles.dateRow}>
+          {[
+            { label: 'Today', value: getTodayIso() },
+            { label: 'Yesterday', value: addDaysIso(getTodayIso(), -1) },
+          ].map((d) => {
+            const active = dateIso === d.value;
+            return (
+              <Pressable
+                key={d.label}
+                onPress={() => setDateIso(d.value)}
+                style={[
+                  styles.selectChip,
+                  {
+                    backgroundColor: active ? theme.colors.accentSoft : theme.colors.surface,
+                    borderColor: active ? theme.colors.accent : theme.colors.border,
+                    borderRadius: theme.radii.pill,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: '700',
+                    color: active ? theme.colors.accent : theme.colors.textPrimary,
+                  }}
+                >
+                  {d.label}
                 </Text>
+              </Pressable>
+            );
+          })}
+
+          <Pressable
+            onPress={() => {
+              setShowKeypad(false);
+              setShowMore((v) => !v);
+            }}
+            style={[
+              styles.moreToggle,
+              {
+                backgroundColor: theme.colors.surfaceMuted,
+                borderRadius: theme.radii.pill,
+              },
+            ]}
+          >
+            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textSecondary }}>
+              More options
+            </Text>
+            {showMore ? (
+              <ChevronUp size={14} color={theme.colors.textSecondary} />
+            ) : (
+              <ChevronDown size={14} color={theme.colors.textSecondary} />
+            )}
+          </Pressable>
+        </View>
+
+        {showMore && (
+          <View
+            style={[
+              styles.moreCard,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+                borderRadius: theme.radii.card,
+              },
+            ]}
+          >
+            <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
+              Custom Date (YYYY-MM-DD)
+            </Text>
+            <TextInput
+              value={dateIso}
+              onChangeText={setDateIso}
+              onFocus={() => setShowKeypad(false)}
+              placeholder="YYYY-MM-DD"
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surfaceMuted,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.textPrimary,
+                  borderRadius: theme.radii.input,
+                },
+              ]}
+            />
+
+            <Text style={[styles.label, { color: theme.colors.textSecondary }]}>#Tags</Text>
+            <View style={styles.tagInputRow}>
+              <View
+                style={[
+                  styles.tagInputBox,
+                  {
+                    backgroundColor: theme.colors.surfaceMuted,
+                    borderColor: theme.colors.border,
+                    borderRadius: theme.radii.pill,
+                  },
+                ]}
+              >
+                <Hash size={14} color={theme.colors.textMuted} />
                 <TextInput
-                  value={feeStr}
-                  onChangeText={setFeeStr}
-                  keyboardType="decimal-pad"
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.colors.surface,
-                      borderColor: theme.colors.border,
-                      color: theme.colors.textPrimary,
-                      borderRadius: theme.radii.input,
-                    },
-                  ]}
+                  value={tagInput}
+                  onChangeText={setTagInput}
+                  onFocus={() => setShowKeypad(false)}
+                  onSubmitEditing={addTag}
+                  placeholder="e.g. work, travel"
+                  placeholderTextColor={theme.colors.textMuted}
+                  style={{ flex: 1, color: theme.colors.textPrimary, fontSize: 13 }}
                 />
               </View>
-              {isCrossCurrency && (
+              <Pressable
+                onPress={addTag}
+                style={[
+                  styles.addTagBtn,
+                  { backgroundColor: theme.colors.accentSoft, borderRadius: theme.radii.pill },
+                ]}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.accent }}>
+                  Add
+                </Text>
+              </Pressable>
+            </View>
+
+            {tags.length > 0 && (
+              <View style={styles.chipWrap}>
+                {tags.map((t) => (
+                  <Pressable
+                    key={t}
+                    onPress={() => setTags((prev) => prev.filter((x) => x !== t))}
+                    style={[
+                      styles.tagPill,
+                      { backgroundColor: theme.colors.accentSoft, borderRadius: theme.radii.pill },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.accent }}>
+                      #{t} ×
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+
+            {type === 'transfer' && (
+              <View style={{ flexDirection: 'row', gap: 10 }}>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
-                    FX Rate (1 {sourceAccount?.currency} → {destAccount?.currency})
+                    Transfer Fee ({currency})
                   </Text>
                   <TextInput
-                    value={exchangeRateStr}
-                    onChangeText={setExchangeRateStr}
+                    value={feeStr}
+                    onChangeText={setFeeStr}
+                    onFocus={() => setShowKeypad(false)}
                     keyboardType="decimal-pad"
                     style={[
                       styles.input,
                       {
-                        backgroundColor: theme.colors.surface,
+                        backgroundColor: theme.colors.surfaceMuted,
                         borderColor: theme.colors.border,
                         color: theme.colors.textPrimary,
                         borderRadius: theme.radii.input,
@@ -421,134 +596,78 @@ export default function TransactionModal() {
                     ]}
                   />
                 </View>
-              )}
-            </View>
-          </View>
-        )}
-
-        {/* Category Picker (Hidden for Transfer) */}
-        {type !== 'transfer' && (
-          <View style={{ gap: 6 }}>
-            <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
-              {type === 'reimbursement' ? 'Category to Offset' : 'Category'}
-            </Text>
-            <View style={styles.chipWrap}>
-              {visibleCategories.map((cat) => {
-                const active = cat.id === categoryId;
-                return (
-                  <Pressable
-                    key={cat.id}
-                    onPress={() => setCategoryId(cat.id)}
-                    style={[
-                      styles.catChip,
-                      {
-                        backgroundColor: active ? `${cat.color}26` : theme.colors.surface,
-                        borderColor: active ? cat.color : theme.colors.border,
-                        borderRadius: theme.radii.pill,
-                      },
-                    ]}
-                  >
-                    <CategoryIcon name={cat.icon} size={14} color={cat.color} />
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: '700',
-                        color: theme.colors.textPrimary,
-                      }}
-                    >
-                      {cat.name}
+                {isCrossCurrency && (
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
+                      FX Rate
                     </Text>
-                  </Pressable>
-                );
-              })}
+                    <TextInput
+                      value={exchangeRateStr}
+                      onChangeText={setExchangeRateStr}
+                      onFocus={() => setShowKeypad(false)}
+                      keyboardType="decimal-pad"
+                      style={[
+                        styles.input,
+                        {
+                          backgroundColor: theme.colors.surfaceMuted,
+                          borderColor: theme.colors.border,
+                          color: theme.colors.textPrimary,
+                          borderRadius: theme.radii.input,
+                        },
+                      ]}
+                    />
+                  </View>
+                )}
+              </View>
+            )}
+
+            <View style={styles.switchRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontWeight: '700', color: theme.colors.textPrimary, fontSize: 13 }}>
+                  Schedule for Later (Planned Bill)
+                </Text>
+                <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
+                  Counts toward your 30-day Safe-to-Spend forecast without deducting today.
+                </Text>
+              </View>
+              <Switch value={isPlanned} onValueChange={setIsPlanned} />
             </View>
           </View>
         )}
+      </ScrollView>
 
-        {/* Date Quick Selector & Planned Toggle */}
-        <View style={{ gap: 8 }}>
-          <Text style={[styles.label, { color: theme.colors.textSecondary }]}>Date</Text>
-          <View style={styles.dateRow}>
-            {[
-              { label: 'Yesterday', value: addDaysIso(getTodayIso(), -1) },
-              { label: 'Today', value: getTodayIso() },
-              { label: 'Tomorrow', value: addDaysIso(getTodayIso(), 1) },
-            ].map((d) => {
-              const active = dateIso === d.value;
-              return (
-                <Pressable
-                  key={d.label}
-                  onPress={() => setDateIso(d.value)}
-                  style={[
-                    styles.selectChip,
-                    {
-                      backgroundColor: active ? theme.colors.accentSoft : theme.colors.surface,
-                      borderColor: active ? theme.colors.accent : theme.colors.border,
-                      borderRadius: theme.radii.pill,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: '700',
-                      color: active ? theme.colors.accent : theme.colors.textPrimary,
-                    }}
-                  >
-                    {d.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-            <TextInput
-              value={dateIso}
-              onChangeText={setDateIso}
-              placeholder="YYYY-MM-DD"
-              style={[
-                styles.dateInput,
-                {
-                  backgroundColor: theme.colors.surface,
-                  borderColor: theme.colors.border,
-                  color: theme.colors.textPrimary,
-                  borderRadius: theme.radii.pill,
-                },
-              ]}
-            />
-          </View>
-
-          <View style={styles.switchRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={{ fontWeight: '700', color: theme.colors.textPrimary, fontSize: 13 }}>
-                Schedule as Planned Future Item
-              </Text>
-              <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
-                Appears in Upcoming Bills & 30-Day Cash-Flow Forecast without deducting today.
-              </Text>
-            </View>
-            <Switch value={isPlanned} onValueChange={setIsPlanned} />
-          </View>
+      {/* Fixed Bottom Action + Phone-Style Docked Calculator Keyboard */}
+      <View
+        style={[
+          styles.bottomDock,
+          {
+            backgroundColor: theme.colors.background,
+            borderTopColor: theme.colors.border,
+          },
+        ]}
+      >
+        <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>
+          <Pressable
+            onPress={() => void handleSave()}
+            style={[
+              styles.saveBtn,
+              { backgroundColor: theme.colors.accent, borderRadius: theme.radii.button },
+            ]}
+          >
+            <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.accentText }}>
+              {isPlanned ? 'Schedule Bill' : `Save ${activeTypeMeta?.label ?? 'Record'}`}
+            </Text>
+          </Pressable>
         </View>
 
-        {/* Built-in Quick Calculator Keypad */}
         {showKeypad && (
           <QuickCalculatorKeypad
             expression={amountExpr}
             onChangeExpression={setAmountExpr}
+            onDone={() => setShowKeypad(false)}
           />
         )}
-
-        <Pressable
-          onPress={() => void handleSave()}
-          style={[
-            styles.saveBtn,
-            { backgroundColor: theme.colors.accent, borderRadius: theme.radii.button },
-          ]}
-        >
-          <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.accentText }}>
-            {isPlanned ? 'Schedule Transaction' : 'Save Transaction'}
-          </Text>
-        </Pressable>
-      </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
@@ -560,24 +679,42 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 20,
-    paddingVertical: 12,
+    paddingVertical: 10,
   },
   title: { fontSize: 20, fontWeight: '800' },
-  scroll: { padding: 16, gap: 14, paddingBottom: 40 },
+  scroll: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 20, gap: 12 },
   segmentBar: { flexDirection: 'row', padding: 4 },
-  segmentBtn: { flex: 1, paddingVertical: 9, alignItems: 'center' },
-  infoBanner: { padding: 10, borderRadius: 12 },
+  segmentBtn: { flex: 1, paddingVertical: 8, alignItems: 'center' },
+  infoBanner: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12 },
   amountBox: {
-    borderWidth: 1,
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   keypadToggle: { padding: 10, borderRadius: 12 },
   label: { fontSize: 12, fontWeight: '700' },
-  input: { borderWidth: 1, paddingHorizontal: 14, paddingVertical: 11, fontSize: 15 },
+  input: { borderWidth: 1, paddingHorizontal: 14, paddingVertical: 11, fontSize: 14 },
+  selectChip: { paddingHorizontal: 14, paddingVertical: 8, borderWidth: 1 },
+  catChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderWidth: 1,
+  },
+  dateRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  moreToggle: {
+    marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  moreCard: { borderWidth: 1, padding: 14, gap: 10 },
   tagInputRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   tagInputBox: {
     flex: 1,
@@ -591,17 +728,7 @@ const styles = StyleSheet.create({
   addTagBtn: { paddingHorizontal: 14, height: 38, justifyContent: 'center' },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tagPill: { paddingHorizontal: 10, paddingVertical: 5 },
-  selectChip: { paddingHorizontal: 14, paddingVertical: 8, borderWidth: 1 },
-  catChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderWidth: 1,
-  },
-  dateRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
-  dateInput: { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 7, fontSize: 12, width: 105 },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  saveBtn: { paddingVertical: 15, alignItems: 'center', marginTop: 4 },
+  bottomDock: { borderTopWidth: 1 },
+  saveBtn: { paddingVertical: 14, alignItems: 'center' },
 });

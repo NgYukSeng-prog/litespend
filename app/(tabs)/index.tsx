@@ -41,6 +41,7 @@ export default function HomeScreen() {
     categories,
     transactions,
     recurringTemplates,
+    authSession,
     setActiveLedgerId,
     markPlannedPosted,
     deleteTransaction,
@@ -118,16 +119,17 @@ export default function HomeScreen() {
               <ChevronDown size={16} color={theme.colors.textSecondary} />
             </Pressable>
           </View>
-          <View
+          <Pressable
+            onPress={() => router.push('/(tabs)/settings')}
             style={[
               styles.currencyPill,
               { backgroundColor: theme.colors.surfaceElevated, borderRadius: theme.radii.pill },
             ]}
           >
             <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textSecondary }}>
-              {currency}
+              {authSession ? authSession.user.name.split(' ')[0] : 'Sign in'} · {currency}
             </Text>
-          </View>
+          </Pressable>
         </View>
 
         {ledgerPickerOpen && (
@@ -184,7 +186,7 @@ export default function HomeScreen() {
           <View style={styles.heroTop}>
             <View>
               <Text style={[styles.label, { color: theme.colors.textMuted }]}>
-                Net Worth
+                Total Balance
               </Text>
               <Text style={[styles.heroAmount, { color: theme.colors.textPrimary }]}>
                 {formatMoney(netWorth.netWorthMinor, currency)}
@@ -192,7 +194,7 @@ export default function HomeScreen() {
             </View>
             <View style={{ alignItems: 'flex-end' }}>
               <Text style={[styles.label, { color: theme.colors.textMuted }]}>
-                Liquid Cash
+                Available Cash
               </Text>
               <Text style={[styles.subAmount, { color: theme.colors.income }]}>
                 {formatMoney(netWorth.liquidBalanceMinor, currency)}
@@ -248,10 +250,7 @@ export default function HomeScreen() {
         >
           <View style={styles.sectionHeader}>
             <Text style={[styles.sectionTitle, { color: theme.colors.textPrimary }]}>
-              30-Day Cash-Flow Forecast
-            </Text>
-            <Text style={{ fontSize: 11, fontWeight: '600', color: theme.colors.textMuted }}>
-              Safe-to-Spend
+              Safe to Spend (Next 30 Days)
             </Text>
           </View>
 
@@ -269,17 +268,9 @@ export default function HomeScreen() {
             {formatMoney(forecast.projectedSafeToSpendMinor, currency)}
           </Text>
 
-          <View style={styles.forecastFormulaRow}>
-            <Text style={[styles.formulaChip, { color: theme.colors.textSecondary }]}>
-              Liquid {formatMoney(forecast.currentLiquidBalanceMinor, currency, { compact: true })}
-            </Text>
-            <Text style={[styles.formulaChip, { color: theme.colors.income }]}>
-              + {formatMoney(forecast.plannedIncomeMinor, currency, { compact: true })}
-            </Text>
-            <Text style={[styles.formulaChip, { color: theme.colors.expense }]}>
-              − {formatMoney(forecast.upcomingPlannedExpensesMinor, currency, { compact: true })}
-            </Text>
-          </View>
+          <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
+            Available cash ({formatMoney(forecast.currentLiquidBalanceMinor, currency, { compact: true })}) + upcoming income ({formatMoney(forecast.plannedIncomeMinor, currency, { compact: true })}) − upcoming bills ({formatMoney(forecast.upcomingPlannedExpensesMinor, currency, { compact: true })})
+          </Text>
         </View>
 
         {/* Collapsible Upcoming Bills Strip */}
@@ -357,10 +348,13 @@ export default function HomeScreen() {
                         hitSlop={6}
                         style={[
                           styles.postNowBtn,
-                          { backgroundColor: theme.colors.accentSoft },
+                          { backgroundColor: theme.colors.accentSoft, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10 },
                         ]}
                       >
-                        <CheckCircle2 size={15} color={theme.colors.accent} />
+                        <CheckCircle2 size={14} color={theme.colors.accent} />
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: theme.colors.accent }}>
+                          Mark Paid
+                        </Text>
                       </Pressable>
                     )}
                   </View>
@@ -395,8 +389,8 @@ export default function HomeScreen() {
               },
             ]}
           >
-            <Text style={{ fontSize: 15, fontWeight: '700', color: theme.colors.textPrimary }}>
-              No transactions yet
+            <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.textPrimary }}>
+              Ready for your first record
             </Text>
             <Text
               style={{
@@ -404,10 +398,39 @@ export default function HomeScreen() {
                 color: theme.colors.textMuted,
                 textAlign: 'center',
                 marginTop: 4,
+                marginBottom: 12,
               }}
             >
-              Tap the Voice button to speak multiple expenses at once, or tap + to log manually.
+              Speak multiple expenses at once with Voice, or tap + Add Record below.
             </Text>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Pressable
+                onPress={() => router.push('/voice-modal')}
+                style={{
+                  backgroundColor: theme.colors.voiceMicBg,
+                  paddingHorizontal: 16,
+                  paddingVertical: 10,
+                  borderRadius: theme.radii.pill,
+                }}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>
+                  Speak Expenses
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => router.push('/transaction-modal')}
+                style={{
+                  backgroundColor: theme.colors.accentSoft,
+                  paddingHorizontal: 16,
+                  paddingVertical: 10,
+                  borderRadius: theme.radii.pill,
+                }}
+              >
+                <Text style={{ color: theme.colors.accent, fontWeight: '700', fontSize: 13 }}>
+                  + Add Record
+                </Text>
+              </Pressable>
+            </View>
           </View>
         ) : (
           <View style={{ gap: 10 }}>
