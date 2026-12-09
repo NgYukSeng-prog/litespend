@@ -1,0 +1,167 @@
+import { describe, expect, it } from 'vitest';
+import type { Account, Category } from '../../../types/domain';
+import {
+  buildDraftItemsFromVoiceResponse,
+  draftsToCommitTransactions,
+  extractCorrectedAmount,
+  parseTranscriptLocally,
+  resolveRelativeDate,
+  validateVoiceParseResponse,
+} from '../voiceParser';
+
+const NOW = 1_760_000_000_000;
+
+const ACCOUNTS: Account[] = [
+  {
+    id: 'acc_bank',
+    ledgerId: 'ledger_personal',
+    name: 'Main Bank',
+    type: 'bank',
+    currency: 'USD',
+    balanceMinor: 250_000,
+    statementDay: null,
+    dueDay: null,
+    creditLimitMinor: null,
+    isPrimary: true,
+    icon: 'landmark',
+    color: '#3B82F6',
+    createdAt: NOW,
+    updatedAt: NOW,
+    deletedAt: null,
+  },
+  {
+    id: 'acc_ewallet',
+    ledgerId: 'ledger_personal',
+    name: 'E-Wallet',
+    type: 'ewallet',
+    currency: 'USD',
+    balanceMinor: 50_000,
+    statementDay: null,
+    dueDay: null,
+    creditLimitMinor: null,
+    isPrimary: false,
+    icon: 'smartphone',
+    color: '#8B5CF6',
+    createdAt: NOW,
+    updatedAt: NOW,
+    deletedAt: null,
+  },
+  {
+    id: 'acc_cc',
+    ledgerId: 'ledger_personal',
+    name: 'Credit Card',
+    type: 'credit_card',
+    currency: 'USD',
+    balanceMinor: 0,
+    statementDay: 15,
+    dueDay: 5,
+    creditLimitMinor: 500_000,
+    isPrimary: false,
+    icon: 'credit-card',
+    color: '#E07A5F',
+    createdAt: NOW,
+    updatedAt: NOW,
+    deletedAt: null,
+  },
+];
+
+const CATEGORIES: Category[] = [
+  { id: 'cat_dining', name: 'Dining', kind: 'expense', icon: 'utensils', color: '#E07A5F', sortOrder: 1, createdAt: NOW, updatedAt: NOW, deletedAt: null },
+  { id: 'cat_coffee', name: 'Coffee & Drinks', kind: 'expense', icon: 'coffee', color: '#B45309', sortOrder: 2, createdAt: NOW, updatedAt: NOW, deletedAt: null },
+  { id: 'cat_transport', name: 'Transport', kind: 'expense', icon: 'car', color: '#3B82F6', sortOrder: 4, createdAt: NOW, updatedAt: NOW, deletedAt: null },
+  { id: 'cat_groceries', name: 'Groceries', kind: 'expense', icon: 'shopping-basket', color: '#10B981', sortOrder: 3, createdAt: NOW, updatedAt: NOW, deletedAt: null },
+];
+
+describe('AI Voice-to-Multi-Expense Parser', () => {
+  it('resolves relative dates accurately (yesterday, 2 days ago, last Friday)', () => {
+    // 2026-03-10 is Tuesday
+    expect(resolveRelativeDate('spent 12 yesterday on coffee', '2026-03-10')).toBe('2026-03-09');
+    expect(resolveRelativeDate('paid 30 2 days ago for dinner', '2026-03-10')).toBe('2026-03-08');
+    expect(resolveRelativeDate('groceries last Friday', '2026-03-10')).toBe('2026-03-06');
+  });
+
+  it('handles inline self-corrections cleanly', () => {
+    expect(extractCorrectedAmount('spent 20, uh actually make that 25 on lunch')).toEqual({
+      amount: 25,
+      hadCorrection: true,
+    });
+    expect(extractCorrectedAmount('paid 18.50 instead of 15 for uber')).toEqual({
+      amount: 18.5,
+      hadCorrection: true,
+    });
+  });
+
+  it('splits multi-expense speech with mixed types, accounts, and unspoken fallback', () => {
+    const transcript =
+      'First, I spent 15.50 on lunch using my e-wallet. Second, I paid 42 for transport with my credit card. Third, yesterday John paid me back 20 for dinner. Fourth, spent 8 on coffee.';
+
+    const parsed = parseTranscriptLocally({
+      transcript,
+      categories: CATEGORIES,
+      accounts: ACCOUNTS,
+      defaultCurrency: 'USD',
+      currentDateIso: '2026-03-10',
+    });
+
+    expect(parsed.transactions).toHaveLength(4);
+
+    // Item 1: Lunch on e-wallet
+    expect(parsed.transactions[0].type).toBe('expense');
+    expect(parsed.transactions[0].amount).toBe(15.5);
+    expect(parsed.transactions[0].category_name).toBe('Dining');
+    expect(parsed.transactions[0].account_name).toBe('E-Wallet');
+
+    // Item 2: Transport on credit card
+    expect(parsed.transactions[1].type).toBe('expense');
+    expect(parsed.transactions[1].amount).toBe(42);
+    expect(parsed.transactions[1].category_name).toBe('Transport');
+    expect(parsed.transactions[1].account_name).toBe('Credit Card');
+
+    // Item 3: Reimbursement yesterday
+    expect(parsed.transactions[2].type).toBe('reimbursement');
+    expect(parsed.transactions[2].amount).toBe(20);
+    expect(parsed.transactions[2].date_iso).toBe('2026-03-09');
+    expect(parsed.transactions[2].category_name).toBe('Dining');
+
+    // Item 4: Coffee with unspoken account -> null in parsed, Auto-selected in drafts
+    expect(parsed.transactions[3].account_name).toBeNull();
+
+    const drafts = buildDraftItemsFromVoiceResponse(parsed, ACCOUNTS, CATEGORIES, 'USD');
+    expect(drafts).toHaveLength(4);
+    expect(drafts[0].isAccountAutoSelected).toBe(false);
+    expect(drafts[3].isAccountAutoSelected).toBe(true);
+    expect(drafts[3].accountId).toBe('acc_bank'); // Primary fallback
+
+    // Convert checked drafts to atomic SQLite batch transactions
+    drafts[1].selected = false; // Uncheck item 2
+    const toCommit = draftsToCommitTransactions(drafts, 'ledger_personal');
+    expect(toCommit).toHaveLength(3);
+    expect(toCommit[0].batchId).toBeTruthy();
+    expect(toCommit[0].batchId).toBe(toCommit[2].batchId);
+    expect(toCommit[0].amountMinor).toBe(1550);
+  });
+
+  it('validates strict VoiceParseResponse contract from Edge Function', () => {
+    const validated = validateVoiceParseResponse({
+      original_transcript: 'Paid 12 for coffee',
+      transactions: [
+        {
+          type: 'expense',
+          amount: 12,
+          currency: 'usd',
+          merchant_or_note: 'Coffee',
+          category_name: 'Coffee & Drinks',
+          account_name: null,
+          to_account_name: null,
+          date_iso: '2026-03-10',
+          tags: ['morning'],
+          confidence: 'high',
+        },
+      ],
+      warnings: [],
+    });
+
+    expect(validated.transactions[0].currency).toBe('USD');
+    expect(validated.transactions[0].tags).toEqual(['morning']);
+  });
+});

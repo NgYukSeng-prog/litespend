@@ -1,0 +1,456 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Filter } from 'lucide-react-native';
+import { useTheme } from '../../src/theme/ThemeContext';
+import { useAppData } from '../../src/state/AppDataContext';
+import {
+  computeAnalyticsReport,
+  type AnalyticsRangePreset,
+} from '../../src/domain/accounting/analyticsEngine';
+import { formatMoney } from '../../src/domain/accounting/money';
+import { getTodayIso } from '../../src/utils/id';
+import { addDaysIso } from '../../src/domain/accounting/creditCardCycle';
+import { DonutChart } from '../../src/components/charts/DonutChart';
+import { CashFlowBarChart } from '../../src/components/charts/CashFlowBarChart';
+
+const RANGE_PRESETS: Array<{ id: AnalyticsRangePreset; label: string }> = [
+  { id: 'week', label: 'Week' },
+  { id: 'month', label: 'Month' },
+  { id: 'credit_card_cycle', label: 'Card Cycle' },
+  { id: 'year', label: 'Year' },
+  { id: 'custom', label: 'Custom' },
+];
+
+export default function AnalyticsScreen() {
+  const { theme } = useTheme();
+  const { ledgers, activeLedger, accounts, categories, transactions, setActiveLedgerId } =
+    useAppData();
+
+  const todayIso = getTodayIso();
+  const [rangePreset, setRangePreset] = useState<AnalyticsRangePreset>('month');
+  const [customStart, setCustomStart] = useState(addDaysIso(todayIso, -30));
+  const [customEnd, setCustomEnd] = useState(todayIso);
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+
+  const creditCards = useMemo(
+    () => accounts.filter((a) => a.type === 'credit_card'),
+    [accounts]
+  );
+
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(
+    creditCards[0]?.id ?? null
+  );
+
+  const activeCreditCard = useMemo(
+    () => creditCards.find((c) => c.id === selectedCardId) ?? creditCards[0] ?? null,
+    [creditCards, selectedCardId]
+  );
+
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const tx of transactions) {
+      for (const t of tx.tags) set.add(t);
+    }
+    return Array.from(set).sort();
+  }, [transactions]);
+
+  const report = useMemo(
+    () =>
+      computeAnalyticsReport(transactions, categories, {
+        ledgerId: activeLedger?.id ?? 'ledger_personal',
+        rangePreset,
+        referenceDateIso: todayIso,
+        customStartDateIso: customStart,
+        customEndDateIso: customEnd,
+        accountId:
+          rangePreset === 'credit_card_cycle' && activeCreditCard
+            ? activeCreditCard.id
+            : selectedAccountId,
+        creditCardAccount: activeCreditCard,
+        tags: selectedTags,
+      }),
+    [
+      transactions,
+      categories,
+      activeLedger,
+      rangePreset,
+      todayIso,
+      customStart,
+      customEnd,
+      selectedAccountId,
+      activeCreditCard,
+      selectedTags,
+    ]
+  );
+
+  const currency = activeLedger?.currency ?? 'USD';
+
+  const toggleTag = (tag: string) => {
+    setSelectedTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]} edges={['top']}>
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <View>
+          <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Analytics</Text>
+          <Text style={{ fontSize: 13, color: theme.colors.textMuted }}>
+            {report.startDateIso} → {report.endDateIso} · {report.filteredTransactions.length} posted items
+          </Text>
+        </View>
+
+        {/* Mandatory Filter Bar: Tenure, Account/Card, Ledger, #Tags */}
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Filter size={15} color={theme.colors.accent} />
+            <Text style={{ fontSize: 13, fontWeight: '800', color: theme.colors.textPrimary }}>
+              Filters
+            </Text>
+          </View>
+
+          {/* 1. Date Range Preset */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {RANGE_PRESETS.map((p) => {
+              const active = rangePreset === p.id;
+              return (
+                <Pressable
+                  key={p.id}
+                  onPress={() => setRangePreset(p.id)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: active ? theme.colors.accent : theme.colors.surfaceMuted,
+                      borderRadius: theme.radii.pill,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '700',
+                      color: active ? theme.colors.accentText : theme.colors.textPrimary,
+                    }}
+                  >
+                    {p.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {/* Custom Date Range Inputs */}
+          {rangePreset === 'custom' && (
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TextInput
+                value={customStart}
+                onChangeText={setCustomStart}
+                placeholder="Start YYYY-MM-DD"
+                style={[
+                  styles.dateInput,
+                  {
+                    backgroundColor: theme.colors.surfaceMuted,
+                    color: theme.colors.textPrimary,
+                    borderRadius: theme.radii.input,
+                  },
+                ]}
+              />
+              <TextInput
+                value={customEnd}
+                onChangeText={setCustomEnd}
+                placeholder="End YYYY-MM-DD"
+                style={[
+                  styles.dateInput,
+                  {
+                    backgroundColor: theme.colors.surfaceMuted,
+                    color: theme.colors.textPrimary,
+                    borderRadius: theme.radii.input,
+                  },
+                ]}
+              />
+            </View>
+          )}
+
+          {/* Credit Card Selector when Card Cycle active */}
+          {rangePreset === 'credit_card_cycle' && creditCards.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {creditCards.map((cc) => {
+                const active = activeCreditCard?.id === cc.id;
+                return (
+                  <Pressable
+                    key={cc.id}
+                    onPress={() => setSelectedCardId(cc.id)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: active ? theme.colors.transfer : theme.colors.surfaceMuted,
+                        borderRadius: theme.radii.pill,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: active ? '#FFFFFF' : theme.colors.textPrimary,
+                      }}
+                    >
+                      {cc.name} (Day {cc.statementDay})
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+
+          {/* 2. Specific Account / All Accounts */}
+          {rangePreset !== 'credit_card_cycle' && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              <Pressable
+                onPress={() => setSelectedAccountId(null)}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor:
+                      selectedAccountId === null ? theme.colors.textPrimary : theme.colors.surfaceMuted,
+                    borderRadius: theme.radii.pill,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: '700',
+                    color:
+                      selectedAccountId === null ? theme.colors.background : theme.colors.textPrimary,
+                  }}
+                >
+                  All Accounts
+                </Text>
+              </Pressable>
+              {accounts.map((acc) => {
+                const active = selectedAccountId === acc.id;
+                return (
+                  <Pressable
+                    key={acc.id}
+                    onPress={() => setSelectedAccountId(acc.id)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: active ? theme.colors.textPrimary : theme.colors.surfaceMuted,
+                        borderRadius: theme.radii.pill,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: active ? theme.colors.background : theme.colors.textPrimary,
+                      }}
+                    >
+                      {acc.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+
+          {/* 3. Ledger & #Tags */}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {ledgers.length > 1 &&
+              ledgers.map((l) => (
+                <Pressable
+                  key={l.id}
+                  onPress={() => setActiveLedgerId(l.id)}
+                  style={[
+                    styles.miniChip,
+                    {
+                      borderColor:
+                        l.id === activeLedger?.id ? theme.colors.accent : theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '700',
+                      color:
+                        l.id === activeLedger?.id ? theme.colors.accent : theme.colors.textSecondary,
+                    }}
+                  >
+                    Ledger: {l.name}
+                  </Text>
+                </Pressable>
+              ))}
+            {allTags.map((tag) => {
+              const active = selectedTags.includes(tag);
+              return (
+                <Pressable
+                  key={tag}
+                  onPress={() => toggleTag(tag)}
+                  style={[
+                    styles.miniChip,
+                    {
+                      backgroundColor: active ? theme.colors.accentSoft : 'transparent',
+                      borderColor: active ? theme.colors.accent : theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '700',
+                      color: active ? theme.colors.accent : theme.colors.textSecondary,
+                    }}
+                  >
+                    #{tag}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Summary Strip */}
+        <View style={styles.kpiRow}>
+          <View
+            style={[
+              styles.kpiCard,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+                borderRadius: theme.radii.card,
+              },
+            ]}
+          >
+            <Text style={{ fontSize: 11, fontWeight: '600', color: theme.colors.textMuted }}>
+              Income
+            </Text>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.income }}>
+              {formatMoney(report.totalIncomeMinor, currency)}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.kpiCard,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+                borderRadius: theme.radii.card,
+              },
+            ]}
+          >
+            <Text style={{ fontSize: 11, fontWeight: '600', color: theme.colors.textMuted }}>
+              Net Expense
+            </Text>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.expense }}>
+              {formatMoney(report.netExpenseMinor, currency)}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.kpiCard,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+                borderRadius: theme.radii.card,
+              },
+            ]}
+          >
+            <Text style={{ fontSize: 11, fontWeight: '600', color: theme.colors.textMuted }}>
+              Net Flow
+            </Text>
+            <Text
+              style={{
+                fontSize: 16,
+                fontWeight: '800',
+                color:
+                  report.netCashFlowMinor >= 0 ? theme.colors.income : theme.colors.danger,
+              }}
+            >
+              {formatMoney(report.netCashFlowMinor, currency, { showSign: true })}
+            </Text>
+          </View>
+        </View>
+
+        {/* Donut Chart: Category Breakdown */}
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}
+        >
+          <Text style={[styles.sectionTitle, { color: theme.colors.textPrimary }]}>
+            Category Breakdown (Net of Reimbursements)
+          </Text>
+          {report.categoryBreakdown.length === 0 ? (
+            <Text style={{ fontSize: 13, color: theme.colors.textMuted, paddingVertical: 16 }}>
+              No expenses matching the selected filters.
+            </Text>
+          ) : (
+            <DonutChart
+              slices={report.categoryBreakdown}
+              totalMinor={report.netExpenseMinor}
+              currency={currency}
+            />
+          )}
+        </View>
+
+        {/* Cash-Flow Trend Chart */}
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}
+        >
+          <Text style={[styles.sectionTitle, { color: theme.colors.textPrimary }]}>
+            Cash-Flow Trend
+          </Text>
+          <CashFlowBarChart buckets={report.cashFlowTrend} />
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  scroll: { padding: 16, paddingBottom: 120, gap: 14 },
+  title: { fontSize: 26, fontWeight: '800' },
+  card: { borderWidth: 1, padding: 16, gap: 12 },
+  chip: { paddingHorizontal: 14, paddingVertical: 7 },
+  miniChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1 },
+  dateInput: { flex: 1, paddingHorizontal: 12, paddingVertical: 8, fontSize: 13 },
+  kpiRow: { flexDirection: 'row', gap: 8 },
+  kpiCard: { flex: 1, borderWidth: 1, padding: 12, gap: 4 },
+  sectionTitle: { fontSize: 15, fontWeight: '800' },
+});

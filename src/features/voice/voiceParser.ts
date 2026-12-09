@@ -1,0 +1,501 @@
+/**
+ * Client-side AI Voice-to-Multi-Expense Parser & Normalizer
+ *
+ * 1. Primary path: invokes Supabase Edge Function `/functions/v1/parse-voice-transactions`
+ *    (Gemini Flash Multimodal Audio / STT + Strict Structured JSON Output).
+ * 2. Offline / Local Deterministic Fallback: real multi-clause speech segmenter & parser
+ *    that handles ordinals ("First... Second..."), relative dates ("yesterday", "last Friday"),
+ *    inline self-corrections ("actually make that 25 instead of 20"), mixed types, and
+ *    fuzzy account/category matching so offline & local dev flows work end-to-end.
+ */
+
+import type {
+  Account,
+  Category,
+  Transaction,
+  TransactionType,
+  VoiceParsedTransaction,
+  VoiceParseResponse,
+} from '../../types/domain';
+import { addDaysIso, parseIsoDate } from '../../domain/accounting/creditCardCycle';
+import { toMinorUnits } from '../../domain/accounting/money';
+import { createId } from '../../utils/id';
+
+export interface DraftTransactionItem {
+  draftId: string;
+  selected: boolean;
+  type: TransactionType;
+  amount: number;
+  currency: string;
+  merchantOrNote: string;
+  categoryId: string | null;
+  categoryName: string;
+  accountId: string;
+  accountName: string;
+  isAccountAutoSelected: boolean;
+  toAccountId: string | null;
+  toAccountName: string | null;
+  dateIso: string;
+  tags: string[];
+  confidence: 'high' | 'medium' | 'low';
+}
+
+export interface VoiceParseInput {
+  audioBase64?: string;
+  audioMimeType?: string;
+  transcript?: string;
+  categories: Category[];
+  accounts: Account[];
+  defaultCurrency: string;
+  currentDateIso: string;
+}
+
+const WEEKDAY_INDEX: Record<string, number> = {
+  sunday: 0,
+  monday: 1,
+  tuesday: 2,
+  wednesday: 3,
+  thursday: 4,
+  friday: 5,
+  saturday: 6,
+};
+
+/**
+ * Resolve relative date phrases ("yesterday", "2 days ago", "last Friday") against `currentDateIso`.
+ */
+export function resolveRelativeDate(clause: string, currentDateIso: string): string {
+  const lower = clause.toLowerCase();
+  if (/\byesterday\b/.test(lower)) {
+    return addDaysIso(currentDateIso, -1);
+  }
+  if (/\btomorrow\b/.test(lower)) {
+    return addDaysIso(currentDateIso, 1);
+  }
+  const daysAgoMatch = lower.match(/\b(\d+)\s+days?\s+ago\b/);
+  if (daysAgoMatch) {
+    return addDaysIso(currentDateIso, -Number(daysAgoMatch[1]));
+  }
+  const lastWeekdayMatch = lower.match(
+    /\blast\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/
+  );
+  if (lastWeekdayMatch) {
+    const targetDow = WEEKDAY_INDEX[lastWeekdayMatch[1]];
+    const { year, month, day } = parseIsoDate(currentDateIso);
+    const currentDow = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+    const diff = ((currentDow - targetDow + 7) % 7) || 7;
+    return addDaysIso(currentDateIso, -diff);
+  }
+  return currentDateIso;
+}
+
+/**
+ * Apply inline self-corrections like "spent 20, uh actually make that 25" or "25 instead of 20".
+ */
+export function extractCorrectedAmount(clause: string): {
+  amount: number | null;
+  hadCorrection: boolean;
+} {
+  // Pattern 1: "actually make that 25" / "sorry 25" / "no wait 25" / "make it 25.50"
+  const correctionPattern =
+    /(?:actually(?:\s+make\s+(?:that|it))?|make\s+(?:that|it)|sorry,?\s*(?:it\s+was)?|i\s+mean|wait,?\s*(?:it's)?)\s*(?:[$€£¥]|rm|s\$)?\s*(\d+(?:\.\d{1,2})?)/i;
+  const corrMatch = clause.match(correctionPattern);
+  if (corrMatch) {
+    return { amount: Number(corrMatch[1]), hadCorrection: true };
+  }
+
+  // Pattern 2: "25 instead of 20"
+  const insteadMatch = clause.match(
+    /(?:[$€£¥]|rm|s\$)?\s*(\d+(?:\.\d{1,2})?)\s+instead\s+of\s+(?:[$€£¥]|rm|s\$)?\s*\d+(?:\.\d{1,2})?/i
+  );
+  if (insteadMatch) {
+    return { amount: Number(insteadMatch[1]), hadCorrection: true };
+  }
+
+  // Standard first monetary number (skip "1st/2nd/3rd" ordinals and "2 days ago")
+  const scrubbed = clause
+    .replace(/\b\d+\s+days?\s+ago\b/gi, '')
+    .replace(/\b\d+(?:st|nd|rd|th)\b/gi, '');
+  const numMatch = scrubbed.match(/(?:[$€£¥]|rm|s\$)?\s*(\d+(?:\.\d{1,2})?)/i);
+  if (numMatch) {
+    return { amount: Number(numMatch[1]), hadCorrection: false };
+  }
+
+  return { amount: null, hadCorrection: false };
+}
+
+function detectTransactionType(clause: string): TransactionType {
+  const lower = clause.toLowerCase();
+  if (
+    /\b(paid\s+me\s+back|reimburs|split\s+bill\s+back|refunded?\s+me|venmoed\s+me\s+back|owed\s+me)\b/.test(
+      lower
+    )
+  ) {
+    return 'reimbursement';
+  }
+  if (/\b(transfer(?:red)?|moved?|top(?:ped)?\s*up)\b/.test(lower) && /\bto\b/.test(lower)) {
+    return 'transfer';
+  }
+  if (/\b(salary|earned|received\s+(?:my\s+)?pay|freelance\s+pay|dividend|bonus|income)\b/.test(lower)) {
+    return 'income';
+  }
+  return 'expense';
+}
+
+const CATEGORY_KEYWORDS: Array<{ keywords: RegExp; categoryName: string }> = [
+  { keywords: /\b(coffee|latte|espresso|boba|tea|starbucks|cafe|drink)\b/i, categoryName: 'Coffee & Drinks' },
+  { keywords: /\b(lunch|dinner|breakfast|brunch|meal|restaurant|pizza|burger|sushi|dining|food)\b/i, categoryName: 'Dining' },
+  { keywords: /\b(grocer|supermarket|mart|milk|eggs|veggies|produce)\b/i, categoryName: 'Groceries' },
+  { keywords: /\b(uber|grab|taxi|bus|train|metro|mrt|subway|gas|fuel|parking|toll|transport)\b/i, categoryName: 'Transport' },
+  { keywords: /\b(electric|water|internet|wifi|phone\s+bill|utility|utilities|bill)\b/i, categoryName: 'Bills & Utilities' },
+  { keywords: /\b(rent|mortgage|condo|apartment)\b/i, categoryName: 'Housing & Rent' },
+  { keywords: /\b(movie|cinema|concert|game|netflix|spotify|entertainment)\b/i, categoryName: 'Entertainment' },
+  { keywords: /\b(flight|hotel|airbnb|travel)\b/i, categoryName: 'Travel' },
+  { keywords: /\b(doctor|pharmacy|medicine|gym|clinic|health)\b/i, categoryName: 'Health & Wellness' },
+  { keywords: /\b(clothes|shoes|amazon|shop|shopping|mall)\b/i, categoryName: 'Shopping' },
+  { keywords: /\b(salary|paycheck|payroll)\b/i, categoryName: 'Salary' },
+  { keywords: /\b(freelance|client|side\s+hustle)\b/i, categoryName: 'Freelance & Side Hustle' },
+];
+
+function matchCategoryName(
+  clause: string,
+  txType: TransactionType,
+  categories: Category[]
+): string {
+  const lower = clause.toLowerCase();
+  // 1. Direct name match from user's categories
+  for (const cat of categories) {
+    if (lower.includes(cat.name.toLowerCase())) {
+      return cat.name;
+    }
+  }
+  // 2. Keyword match mapped to user's categories
+  for (const rule of CATEGORY_KEYWORDS) {
+    if (rule.keywords.test(lower)) {
+      const existing = categories.find(
+        (c) => c.name.toLowerCase() === rule.categoryName.toLowerCase()
+      );
+      if (existing) return existing.name;
+      return rule.categoryName;
+    }
+  }
+  return txType === 'income' ? 'Other Income' : 'Other';
+}
+
+function matchAccountsInClause(
+  clause: string,
+  txType: TransactionType,
+  accounts: Account[]
+): { accountName: string | null; toAccountName: string | null } {
+  const lower = clause.toLowerCase();
+
+  const findAccountByHint = (text: string): Account | null => {
+    // Exact or partial account name match
+    for (const acc of accounts) {
+      if (text.includes(acc.name.toLowerCase())) return acc;
+    }
+    // Account type aliases
+    if (/\b(e-?wallet|grabpay|tng|touch\s*n\s*go|apple\s*pay|paypal|venmo)\b/i.test(text)) {
+      return accounts.find((a) => a.type === 'ewallet') ?? null;
+    }
+    if (/\b(credit\s*card|visa|mastercard|amex|card)\b/i.test(text)) {
+      return accounts.find((a) => a.type === 'credit_card') ?? null;
+    }
+    if (/\b(cash|wallet)\b/i.test(text)) {
+      return accounts.find((a) => a.type === 'cash') ?? null;
+    }
+    if (/\b(bank|debit|checking)\b/i.test(text)) {
+      return accounts.find((a) => a.type === 'bank') ?? null;
+    }
+    if (/\b(savings?|investment)\b/i.test(text)) {
+      return accounts.find((a) => a.type === 'savings_investment') ?? null;
+    }
+    return null;
+  };
+
+  if (txType === 'transfer') {
+    const parts = lower.split(/\bto\b/);
+    const fromAcc = findAccountByHint(parts[0] ?? '');
+    const toAcc = findAccountByHint(parts[1] ?? '');
+    return {
+      accountName: fromAcc?.name ?? null,
+      toAccountName: toAcc && toAcc.id !== fromAcc?.id ? toAcc.name : null,
+    };
+  }
+
+  const matched = findAccountByHint(lower);
+  return { accountName: matched?.name ?? null, toAccountName: null };
+}
+
+function cleanMerchantNote(clause: string): string {
+  const cleaned = clause
+    .replace(
+      /^(?:first|second|third|fourth|fifth|next|then|also|and\s+then|lastly|finally)[,:\s]+/i,
+      ''
+    )
+    .replace(/\b(?:um+|uh+|like)\b,?\s*/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > 64 ? `${cleaned.slice(0, 61)}…` : cleaned;
+}
+
+/**
+ * Deterministic multi-expense transcript parser (offline fallback + unit-testable engine).
+ */
+export function parseTranscriptLocally(
+  input: Omit<VoiceParseInput, 'audioBase64' | 'audioMimeType'>
+): VoiceParseResponse {
+  const transcript = (input.transcript ?? '').trim();
+  if (!transcript) {
+    return {
+      original_transcript: '',
+      transactions: [],
+      warnings: ['No speech transcript was detected.'],
+    };
+  }
+
+  // Split into multi-expense clauses on sentence boundaries (preserving decimals like 15.50), semicolons, or ordinal transitions
+  const rawClauses = transcript
+    .split(/(?:(?<!\d)[.!?]+(?:\s+|$)|;+|\s+(?=(?:first|second|third|fourth|fifth|next|then|also|and\s+then|lastly|finally)\b))/i)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 2);
+
+  const transactions: VoiceParsedTransaction[] = [];
+  const warnings: string[] = [];
+
+  rawClauses.forEach((clause, idx) => {
+    const { amount } = extractCorrectedAmount(clause);
+    if (amount === null || amount <= 0) {
+      warnings.push(`Item ${idx + 1} ("${clause.slice(0, 32)}") had an unclear amount—please verify.`);
+      return;
+    }
+
+    const type = detectTransactionType(clause);
+    const date_iso = resolveRelativeDate(clause, input.currentDateIso);
+    const category_name = matchCategoryName(clause, type, input.categories);
+    const { accountName, toAccountName } = matchAccountsInClause(clause, type, input.accounts);
+    const tags = Array.from(clause.matchAll(/#([a-zA-Z0-9_-]+)/g)).map((m) =>
+      m[1].toLowerCase()
+    );
+
+    const confidence: 'high' | 'medium' | 'low' =
+      accountName && category_name !== 'Other'
+        ? 'high'
+        : category_name !== 'Other'
+        ? 'medium'
+        : 'low';
+
+    if (confidence === 'low') {
+      warnings.push(`Item ${transactions.length + 1} had low category confidence—please review.`);
+    }
+
+    transactions.push({
+      type,
+      amount,
+      currency: input.defaultCurrency,
+      merchant_or_note: cleanMerchantNote(clause),
+      category_name,
+      account_name: accountName,
+      to_account_name: toAccountName,
+      date_iso,
+      tags,
+      confidence,
+    });
+  });
+
+  return {
+    original_transcript: transcript,
+    transactions,
+    warnings,
+  };
+}
+
+/**
+ * Validate and normalize a raw response from the Supabase Edge Function.
+ */
+export function validateVoiceParseResponse(raw: unknown): VoiceParseResponse {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Malformed VoiceParseResponse payload.');
+  }
+  const obj = raw as Partial<VoiceParseResponse>;
+  if (!Array.isArray(obj.transactions)) {
+    throw new Error('VoiceParseResponse missing transactions array.');
+  }
+  return {
+    original_transcript: typeof obj.original_transcript === 'string' ? obj.original_transcript : '',
+    transactions: obj.transactions.map((t) => ({
+      type:
+        t.type === 'income' || t.type === 'transfer' || t.type === 'reimbursement'
+          ? t.type
+          : 'expense',
+      amount: Number(t.amount) || 0,
+      currency: typeof t.currency === 'string' && t.currency ? t.currency.toUpperCase() : 'USD',
+      merchant_or_note: typeof t.merchant_or_note === 'string' ? t.merchant_or_note : '',
+      category_name: typeof t.category_name === 'string' ? t.category_name : 'Other',
+      account_name: typeof t.account_name === 'string' ? t.account_name : null,
+      to_account_name: typeof t.to_account_name === 'string' ? t.to_account_name : null,
+      date_iso:
+        typeof t.date_iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.date_iso)
+          ? t.date_iso
+          : new Date().toISOString().slice(0, 10),
+      tags: Array.isArray(t.tags) ? t.tags.map(String) : [],
+      confidence:
+        t.confidence === 'high' || t.confidence === 'medium' || t.confidence === 'low'
+          ? t.confidence
+          : 'medium',
+    })),
+    warnings: Array.isArray(obj.warnings) ? obj.warnings.map(String) : [],
+  };
+}
+
+/**
+ * End-to-end Voice Parsing Entrypoint:
+ * Uses Supabase Edge Function `/functions/v1/parse-voice-transactions` when configured,
+ * falling back cleanly to the deterministic local multi-expense parser when offline or unconfigured.
+ */
+export async function parseVoiceTransactions(
+  input: VoiceParseInput
+): Promise<{ response: VoiceParseResponse; source: 'edge_gemini' | 'local_fallback' }> {
+  const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+  const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+
+  if (supabaseUrl && supabaseAnonKey) {
+    try {
+      const endpoint = `${supabaseUrl.replace(/\/$/, '')}/functions/v1/parse-voice-transactions`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${supabaseAnonKey}`,
+        },
+        body: JSON.stringify({
+          audio_base64: input.audioBase64,
+          audio_mime_type: input.audioMimeType,
+          transcript: input.transcript,
+          categories: input.categories.map((c) => ({ name: c.name, kind: c.kind })),
+          accounts: input.accounts.map((a) => ({
+            name: a.name,
+            type: a.type,
+            currency: a.currency,
+          })),
+          default_currency: input.defaultCurrency,
+          current_date: input.currentDateIso,
+        }),
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        return {
+          response: validateVoiceParseResponse(json),
+          source: 'edge_gemini',
+        };
+      }
+    } catch {
+      // Network or offline failure -> fall through to local parser if transcript is available
+    }
+  }
+
+  return {
+    response: parseTranscriptLocally(input),
+    source: 'local_fallback',
+  };
+}
+
+/**
+ * Convert `VoiceParseResponse` into editable `DraftTransactionItem[]` linked to real
+ * local Category & Account IDs, marking unspoken accounts as `isAccountAutoSelected = true`.
+ */
+export function buildDraftItemsFromVoiceResponse(
+  response: VoiceParseResponse,
+  accounts: Account[],
+  categories: Category[],
+  defaultCurrency: string
+): DraftTransactionItem[] {
+  const primaryAccount = accounts.find((a) => a.isPrimary) ?? accounts[0];
+  if (!primaryAccount) return [];
+
+  return response.transactions.map((item) => {
+    const matchedCategory =
+      categories.find(
+        (c) => c.name.toLowerCase() === item.category_name.toLowerCase()
+      ) ??
+      categories.find((c) =>
+        c.name.toLowerCase().includes(item.category_name.toLowerCase())
+      ) ??
+      categories.find(
+        (c) => c.kind === (item.type === 'income' ? 'income' : 'expense')
+      ) ??
+      null;
+
+    const matchedAccount = item.account_name
+      ? accounts.find(
+          (a) =>
+            a.name.toLowerCase() === item.account_name!.toLowerCase() ||
+            a.name.toLowerCase().includes(item.account_name!.toLowerCase())
+        ) ?? null
+      : null;
+
+    const matchedToAccount = item.to_account_name
+      ? accounts.find(
+          (a) =>
+            a.name.toLowerCase() === item.to_account_name!.toLowerCase() ||
+            a.name.toLowerCase().includes(item.to_account_name!.toLowerCase())
+        ) ?? null
+      : null;
+
+    const resolvedAccount = matchedAccount ?? primaryAccount;
+
+    return {
+      draftId: createId('draft'),
+      selected: true,
+      type: item.type,
+      amount: item.amount,
+      currency: item.currency || resolvedAccount.currency || defaultCurrency,
+      merchantOrNote: item.merchant_or_note,
+      categoryId: item.type === 'transfer' ? null : matchedCategory?.id ?? null,
+      categoryName: item.type === 'transfer' ? 'Transfer' : matchedCategory?.name ?? item.category_name,
+      accountId: resolvedAccount.id,
+      accountName: resolvedAccount.name,
+      isAccountAutoSelected: matchedAccount === null,
+      toAccountId: item.type === 'transfer' ? matchedToAccount?.id ?? accounts.find((a) => a.id !== resolvedAccount.id)?.id ?? null : null,
+      toAccountName: item.type === 'transfer' ? matchedToAccount?.name ?? accounts.find((a) => a.id !== resolvedAccount.id)?.name ?? null : null,
+      dateIso: item.date_iso,
+      tags: item.tags,
+      confidence: item.confidence,
+    };
+  });
+}
+
+/**
+ * Convert checked `DraftTransactionItem[]` into atomic `Transaction[]` ready for SQLite commit.
+ */
+export function draftsToCommitTransactions(
+  drafts: DraftTransactionItem[],
+  ledgerId: string
+): Transaction[] {
+  const batchId = createId('batch');
+  const now = Date.now();
+  return drafts
+    .filter((d) => d.selected && d.amount > 0)
+    .map((d, idx) => ({
+      id: createId('tx'),
+      ledgerId,
+      type: d.type,
+      amountMinor: toMinorUnits(d.amount, d.currency),
+      currency: d.currency,
+      accountId: d.accountId,
+      toAccountId: d.type === 'transfer' ? d.toAccountId : null,
+      toAmountMinor: d.type === 'transfer' ? toMinorUnits(d.amount, d.currency) : null,
+      exchangeRate: 1,
+      feeMinor: 0,
+      categoryId: d.type === 'transfer' ? null : d.categoryId,
+      note: d.merchantOrNote,
+      tags: d.tags,
+      dateIso: d.dateIso,
+      status: 'posted',
+      batchId,
+      recurringTemplateId: null,
+      createdAt: now + idx,
+      updatedAt: now + idx,
+      deletedAt: null,
+    }));
+}

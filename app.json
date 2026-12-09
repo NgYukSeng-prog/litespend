@@ -1,25 +1,39 @@
 {
   "expo": {
-    "name": "litespend",
+    "name": "LiteSpend: AI Voice Budget",
     "slug": "litespend",
+    "scheme": "litespend",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.liteworkgroup.litespend",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "LiteSpend uses your microphone to log multiple expenses in one natural voice recording."
+      }
     },
     "android": {
+      "package": "com.liteworkgroup.litespend",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FFF9F4",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
+      "permissions": ["RECORD_AUDIO"],
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
-    }
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-audio",
+      "expo-localization"
+    ]
   }
 }
