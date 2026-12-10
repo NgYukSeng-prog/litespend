@@ -9,6 +9,7 @@
  *     - Pro tier: 50 parses/day (`voice_daily_used_count` + `voice_daily_date`)
  */
 
+import { ensureUsersQuotaSchema } from './_lib/db';
 import {
   extractBearerToken,
   getCorsHeaders,
@@ -96,6 +97,7 @@ export async function POST(req: Request) {
     }
 
     const sql = getNeonSql();
+    await ensureUsersQuotaSchema(sql);
     const todayUtc = getUtcDateIso();
 
     const userRows = (await sql`

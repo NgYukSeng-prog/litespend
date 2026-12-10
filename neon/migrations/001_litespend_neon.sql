@@ -126,3 +126,10 @@ create index if not exists idx_neon_acc_user_updated on public.accounts (user_id
 create index if not exists idx_neon_ledgers_user on public.ledgers (user_id, updated_at desc);
 create index if not exists idx_neon_budgets_user on public.budgets (user_id, updated_at desc);
 create index if not exists idx_neon_recurring_user on public.recurring_templates (user_id, updated_at desc);
+
+-- Idempotent quota column upgrade for existing users tables
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS is_pro BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS voice_trial_used_count INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS voice_daily_used_count INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS voice_daily_date DATE;

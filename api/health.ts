@@ -1,3 +1,4 @@
+import { ensureUsersQuotaSchema } from './_lib/db';
 import { getCorsHeaders, getNeonSql } from './_lib/neon';
 
 export async function OPTIONS(req: Request) {
@@ -8,6 +9,7 @@ export async function GET(req: Request) {
   const headers = getCorsHeaders(req);
   try {
     const sql = getNeonSql();
+    await ensureUsersQuotaSchema(sql);
     const tables = (await sql`
       SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename
     `) as Array<{ tablename: string }>;

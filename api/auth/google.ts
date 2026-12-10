@@ -5,6 +5,7 @@
  * in NeonDB `public.users`, and issues a signed HMAC-SHA256 session token.
  */
 
+import { ensureUsersQuotaSchema } from '../_lib/db';
 import { getCorsHeaders, getNeonSql, signSessionToken } from '../_lib/neon';
 
 interface GoogleTokenRequest {
@@ -87,6 +88,7 @@ export async function POST(req: Request) {
     const body = (await req.json()) as GoogleTokenRequest;
     const profile = await verifyGoogleCredentials(body);
     const sql = getNeonSql();
+    await ensureUsersQuotaSchema(sql);
     const now = Date.now();
 
     // Check if user already exists by google_sub OR email (prevents duplicate account conflict)

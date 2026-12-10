@@ -6,6 +6,7 @@
  */
 
 import crypto from 'node:crypto';
+import { ensureUsersQuotaSchema } from '../_lib/db';
 import { getCorsHeaders, getNeonSql, signSessionToken } from '../_lib/neon';
 
 interface EmailAuthRequest {
@@ -55,6 +56,7 @@ export async function POST(req: Request) {
     }
 
     const sql = getNeonSql();
+    await ensureUsersQuotaSchema(sql);
     const now = Date.now();
 
     if (body.mode === 'register') {

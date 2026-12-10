@@ -3,6 +3,7 @@
  * Updates the signed-in user's display name and animated avatar_id in NeonDB.
  */
 
+import { ensureUsersQuotaSchema } from '../_lib/db';
 import {
   extractBearerToken,
   getCorsHeaders,
@@ -28,6 +29,7 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json()) as { name?: string; avatar_id?: string };
     const sql = getNeonSql();
+    await ensureUsersQuotaSchema(sql);
     const rows = (await sql`
       UPDATE public.users
       SET
