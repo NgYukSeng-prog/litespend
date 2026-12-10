@@ -1,0 +1,23 @@
+{
+  "name": "LiteSpend",
+  "short_name": "LiteSpend",
+  "description": "Heavy tracking, made lite. Speak your expenses—confirm in one tap.",
+  "display": "standalone",
+  "background_color": "#FAF6F2",
+  "theme_color": "#FAF6F2",
+  "start_url": "/litespend/",
+  "scope": "/litespend/",
+  "icons": [
+    {
+      "src": "/litespend/favicon.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    },
+    {
+      "src": "/litespend/apple-touch-icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

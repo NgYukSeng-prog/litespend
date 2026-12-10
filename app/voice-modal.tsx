@@ -12,12 +12,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
-  AudioModule,
-  RecordingPresets,
   useAudioRecorder,
   useAudioRecorderState,
 } from 'expo-audio';
-import * as FileSystem from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
 import {
   AlertCircle,
@@ -45,6 +42,13 @@ import {
   startWebWavRecorder,
   type WavRecorderHandle,
 } from '../src/features/voice/wavRecorder';
+import {
+  cancelNativeRecorder,
+  MONO_VOICE_RECORDING_OPTIONS,
+  NATIVE_MAX_DURATION_MS,
+  requestNativeMicPermission,
+  stopAndCleanupNativeRecorder,
+} from '../src/features/voice/nativeRecorder';
 import { VoiceWaveform } from '../src/features/voice/VoiceWaveform';
 import { CategoryIcon } from '../src/components/CategoryIcon';
 import { notify } from '../src/utils/notify';
@@ -106,10 +110,7 @@ export default function VoiceModal() {
   const [isLiveListening, setIsLiveListening] = useState(false);
   const [committing, setCommitting] = useState(false);
 
-  const audioRecorder = useAudioRecorder({
-    ...RecordingPresets.HIGH_QUALITY,
-    isMeteringEnabled: true,
-  });
+  const audioRecorder = useAudioRecorder(MONO_VOICE_RECORDING_OPTIONS);
   const recorderState = useAudioRecorderState(audioRecorder, 150);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -175,6 +176,9 @@ export default function VoiceModal() {
     if (wavRecorderRef.current) {
       wavRecorderRef.current.cancel();
       wavRecorderRef.current = null;
+    }
+    if (Platform.OS !== 'web') {
+      void cancelNativeRecorder(audioRecorder, recorderState.isRecording);
     }
   };
 
@@ -350,11 +354,11 @@ export default function VoiceModal() {
       return;
     }
 
-    // Native iOS / Android via expo-audio
+    // Native iOS / Android via nativeRecorder.ts (expo-audio)
     void (async () => {
       try {
-        const perm = await AudioModule.requestRecordingPermissionsAsync();
-        if (!perm.granted) {
+        const granted = await requestNativeMicPermission();
+        if (!granted) {
           setStatusError(
             'Microphone permission denied. Enable it in Settings or type your expenses below.'
           );
@@ -364,6 +368,9 @@ export default function VoiceModal() {
         audioRecorder.record();
         setIsLiveListening(true);
         beginTimer();
+        maxRecordTimerRef.current = setTimeout(() => {
+          void stopAndParse();
+        }, NATIVE_MAX_DURATION_MS);
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       } catch {
         setStatusError('Microphone unavailable. You can type or tap an example below.');
@@ -397,15 +404,18 @@ export default function VoiceModal() {
       }
     } else if (Platform.OS !== 'web' && recorderState.isRecording) {
       try {
-        await audioRecorder.stop();
-        const uri = audioRecorder.uri;
-        if (uri) {
-          audioBase64 = await FileSystem.readAsStringAsync(uri, {
-            encoding: 'base64',
-          });
+        const recorded = await stopAndCleanupNativeRecorder(audioRecorder);
+        if (recorded) {
+          audioBase64 = recorded.base64;
+          audioMimeType = recorded.mimeType;
         }
-      } catch {
-        // Proceed with transcript if audio read fails
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Could not read native audio recording. Please try again.';
+        setStatusError(msg);
+        return;
       }
     }
 
@@ -719,7 +729,7 @@ export default function VoiceModal() {
                 </>
               ) : (
                 <>
-                  {canUseOnlineWavRecorder && (
+                  {(canUseOnlineWavRecorder || Platform.OS !== 'web') && (
                     <Pressable
                       onPress={() => void stopAndParse()}
                       style={[

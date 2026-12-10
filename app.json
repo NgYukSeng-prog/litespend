@@ -4,6 +4,9 @@
     "slug": "litespend",
     "scheme": "litespend",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "splash": {
@@ -40,7 +43,12 @@
     "plugins": [
       "expo-router",
       "expo-sqlite",
-      "expo-audio",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow LiteSpend to record your voice to log expenses."
+        }
+      ],
       "expo-localization",
       "expo-web-browser"
     ]
