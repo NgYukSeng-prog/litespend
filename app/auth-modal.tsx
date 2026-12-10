@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Platform,
   Pressable,
   ScrollView,
@@ -12,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Google from 'expo-auth-session/providers/google';
+import * as WebBrowser from 'expo-web-browser';
 import Svg, { Path } from 'react-native-svg';
 import {
   AlertCircle,
@@ -35,6 +37,10 @@ import { notify } from '../src/utils/notify';
 
 const CUSTOM_GOOGLE_CLIENT_ID_KEY = '@litespend/custom_google_web_client_id';
 
+if (Platform.OS === 'web') {
+  WebBrowser.maybeCompleteAuthSession();
+}
+
 export default function AuthModal() {
   const { theme } = useTheme();
   const {
@@ -52,6 +58,7 @@ export default function AuthModal() {
   const [password, setPassword] = useState('');
   const [selectedAvatar, setSelectedAvatar] = useState<AvatarId>(avatarId);
   const [submitting, setSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
 
   const [showServerBox, setShowServerBox] = useState(false);
@@ -87,24 +94,56 @@ export default function AuthModal() {
     iosClientId: googleCfg.iosClientId || undefined,
     androidClientId: googleCfg.androidClientId || undefined,
     redirectUri: webRedirectUri,
+    extraParams: {
+      prompt: 'select_account',
+    },
   });
 
   useEffect(() => {
-    if (response?.type === 'success') {
+    if (!response) return;
+
+    if (response.type === 'success') {
       const idToken = response.authentication?.idToken ?? undefined;
       const accessToken = response.authentication?.accessToken ?? undefined;
-      if (idToken || accessToken) {
-        void signInWithGoogle({ idToken, accessToken })
-          .then(() => router.back())
-          .catch((err) => {
-            const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
-            setFeedback({ kind: 'error', text: msg });
-            notify('Google Sign-In Failed', msg);
-          });
+      if (!idToken && !accessToken) {
+        setGoogleSubmitting(false);
+        setFeedback({
+          kind: 'error',
+          text: 'Google Sign-In did not return an authentication token. Please try again.',
+        });
+        return;
       }
-    } else if (response?.type === 'error') {
-      const msg = response.error?.message ?? 'Google OAuth sign-in was cancelled or rejected.';
+      setGoogleSubmitting(true);
+      void signInWithGoogle({ idToken, accessToken })
+        .then(() => {
+          if (router.canGoBack()) {
+            router.back();
+          } else {
+            router.replace('/');
+          }
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
+          setFeedback({ kind: 'error', text: msg });
+          notify('Google Sign-In Failed', msg);
+        })
+        .finally(() => {
+          setGoogleSubmitting(false);
+        });
+    } else if (response.type === 'error') {
+      setGoogleSubmitting(false);
+      const msg = response.error?.message ?? 'Google OAuth sign-in was rejected.';
       setFeedback({ kind: 'error', text: msg });
+    } else if (
+      response.type === 'dismiss' ||
+      response.type === 'cancel' ||
+      response.type === 'locked'
+    ) {
+      setGoogleSubmitting(false);
+      setFeedback({
+        kind: 'info',
+        text: 'Google Sign-In was cancelled or the popup was closed. Please try again and select your account.',
+      });
     }
   }, [response, signInWithGoogle, router]);
 
@@ -129,12 +168,15 @@ export default function AuthModal() {
   };
 
   const handleGooglePress = async () => {
+    if (googleSubmitting) return;
     setFeedback(null);
     if (!googleReady) {
-      setShowServerBox(true);
+      if (__DEV__) {
+        setShowServerBox(true);
+      }
       setFeedback({
         kind: 'info',
-        text: 'Google Sign-In needs a Google OAuth Web Client ID. Paste your Client ID below (or use Create Account / Sign In above right away).',
+        text: 'Google Sign-In is not configured for this build. Please use Email Sign In above.',
       });
       return;
     }
@@ -145,7 +187,20 @@ export default function AuthModal() {
       });
       return;
     }
-    await promptAsync();
+    setGoogleSubmitting(true);
+    try {
+      const res = await promptAsync();
+      if (res.type === 'dismiss' || res.type === 'cancel' || res.type === 'locked') {
+        setGoogleSubmitting(false);
+      }
+    } catch (err) {
+      setGoogleSubmitting(false);
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Unable to open Google Sign-In popup. Please allow popups and try again.';
+      setFeedback({ kind: 'error', text: msg });
+    }
   };
 
   const handleSaveAndTestConfig = async () => {
@@ -361,58 +416,69 @@ export default function AuthModal() {
 
         <Pressable
           onPress={() => void handleGooglePress()}
+          disabled={googleSubmitting}
           style={({ pressed }) => [
             styles.googleBtn,
             {
               backgroundColor: '#FFFFFF',
               borderColor: '#DADCE0',
               borderRadius: theme.radii.button,
-              opacity: pressed ? 0.78 : 1,
+              opacity: pressed || googleSubmitting ? 0.78 : 1,
             },
           ]}
         >
-          <Svg width={18} height={18} viewBox="0 0 24 24">
-            <Path
-              fill="#4285F4"
-              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-            />
-            <Path
-              fill="#34A853"
-              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
-            />
-            <Path
-              fill="#FBBC05"
-              d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
-            />
-            <Path
-              fill="#EA4335"
-              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
-            />
-          </Svg>
-          <Text style={styles.googleBtnText}>
-            {googleReady ? 'Continue with Google' : 'Continue with Google (Setup Required)'}
-          </Text>
-        </Pressable>
-
-        {/* NeonDB Backend & Google OAuth Setup */}
-        <Pressable
-          onPress={() => setShowServerBox((v) => !v)}
-          style={styles.serverToggle}
-        >
-          <Database size={14} color={theme.colors.transfer} />
-          <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textSecondary, flex: 1 }}>
-            {backendApiUrl
-              ? `NeonDB API: ${backendApiUrl}`
-              : 'Connect NeonDB Server & Google OAuth'}
-          </Text>
-          {showServerBox ? (
-            <ChevronUp size={15} color={theme.colors.textMuted} />
+          {googleSubmitting ? (
+            <ActivityIndicator size="small" color="#1F1F1F" />
           ) : (
-            <ChevronDown size={15} color={theme.colors.textMuted} />
+            <Svg width={18} height={18} viewBox="0 0 24 24">
+              <Path
+                fill="#4285F4"
+                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+              />
+              <Path
+                fill="#34A853"
+                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
+              />
+              <Path
+                fill="#FBBC05"
+                d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
+              />
+              <Path
+                fill="#EA4335"
+                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
+              />
+            </Svg>
           )}
+          <Text style={styles.googleBtnText}>
+            {googleSubmitting
+              ? 'Signing in with Google…'
+              : googleReady
+              ? 'Continue with Google'
+              : 'Continue with Google (Setup Required)'}
+          </Text>
         </Pressable>
 
-        {showServerBox && (
+        {/* NeonDB Backend & Google OAuth Setup (Dev Only) */}
+        {__DEV__ && (
+          <>
+            <Pressable
+              onPress={() => setShowServerBox((v) => !v)}
+              style={styles.serverToggle}
+            >
+              <Database size={14} color={theme.colors.transfer} />
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textSecondary, flex: 1 }}>
+                {backendApiUrl
+                  ? `NeonDB API: ${backendApiUrl}`
+                  : 'Connect NeonDB Server & Google OAuth'}
+              </Text>
+              {showServerBox ? (
+                <ChevronUp size={15} color={theme.colors.textMuted} />
+              ) : (
+                <ChevronDown size={15} color={theme.colors.textMuted} />
+              )}
+            </Pressable>
+
+            {showServerBox && (
           <View
             style={[
               styles.serverCard,
@@ -478,6 +544,8 @@ export default function AuthModal() {
               <Text style={{ fontSize: 12, color: theme.colors.textPrimary }}>{healthStatus}</Text>
             )}
           </View>
+            )}
+          </>
         )}
       </ScrollView>
     </SafeAreaView>
