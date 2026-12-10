@@ -576,7 +576,7 @@ export default function TransactionModal() {
 
             {type === 'transfer' && (
               <View style={{ flexDirection: 'row', gap: 10 }}>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
                     Transfer Fee ({currency})
                   </Text>
@@ -597,7 +597,7 @@ export default function TransactionModal() {
                   />
                 </View>
                 {isCrossCurrency && (
-                  <View style={{ flex: 1 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
                       FX Rate
                     </Text>
@@ -695,7 +695,15 @@ const styles = StyleSheet.create({
   },
   keypadToggle: { padding: 10, borderRadius: 12 },
   label: { fontSize: 12, fontWeight: '700' },
-  input: { borderWidth: 1, paddingHorizontal: 14, paddingVertical: 11, fontSize: 14 },
+  input: {
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14,
+    minWidth: 0,
+    flexShrink: 1,
+    maxWidth: '100%',
+  },
   selectChip: { paddingHorizontal: 14, paddingVertical: 8, borderWidth: 1 },
   catChip: {
     flexDirection: 'row',

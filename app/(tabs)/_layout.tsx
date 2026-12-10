@@ -13,6 +13,7 @@ import {
 import * as Haptics from 'expo-haptics';
 import { useTheme } from '../../src/theme/ThemeContext';
 import { UndoToastBanner } from '../../src/components/UndoToastBanner';
+import { PressableScale } from '../../src/components/PressableScale';
 
 export default function TabsLayout() {
   const { theme } = useTheme();
@@ -33,6 +34,7 @@ export default function TabsLayout() {
       <Tabs
         screenOptions={{
           headerShown: false,
+          animation: 'fade',
           tabBarActiveTintColor: theme.colors.tabBarActive,
           tabBarInactiveTintColor: theme.colors.tabBarInactive,
           tabBarStyle: {
@@ -88,29 +90,27 @@ export default function TabsLayout() {
 
       {/* Compact Floating Quick Actions */}
       <View pointerEvents="box-none" style={styles.fabCluster}>
-        <Pressable
+        <PressableScale
           onPress={openManualAdd}
           accessibilityLabel="Add manual transaction"
-          style={({ pressed }) => [
+          style={[
             styles.fabSecondary,
             {
               backgroundColor: theme.colors.surface,
               borderColor: theme.colors.border,
-              transform: [{ scale: pressed ? 0.94 : 1 }],
             },
           ]}
         >
           <Plus size={20} color={theme.colors.textPrimary} />
-        </Pressable>
+        </PressableScale>
 
-        <Pressable
+        <PressableScale
           onPress={openVoiceLogger}
           accessibilityLabel="Speak expenses with AI Voice Logger"
-          style={({ pressed }) => [
+          style={[
             styles.fabVoice,
             {
               backgroundColor: theme.colors.voiceMicBg,
-              transform: [{ scale: pressed ? 0.94 : 1 }],
             },
           ]}
         >
@@ -118,7 +118,7 @@ export default function TabsLayout() {
           <Text style={[styles.fabVoiceLabel, { color: theme.colors.voiceMicIcon }]}>
             Speak
           </Text>
-        </Pressable>
+        </PressableScale>
       </View>
 
       <UndoToastBanner />

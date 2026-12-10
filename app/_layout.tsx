@@ -46,6 +46,7 @@ function RootNavigator() {
       <Stack
         screenOptions={{
           headerShown: false,
+          animation: 'fade',
           contentStyle: { backgroundColor: theme.colors.background },
         }}
       >
@@ -67,8 +68,8 @@ function RootNavigator() {
           name="auth-modal"
           options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
         />
-        <Stack.Screen name="privacy" />
-        <Stack.Screen name="support" />
+        <Stack.Screen name="privacy" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="support" options={{ animation: 'slide_from_right' }} />
       </Stack>
     </>
   );

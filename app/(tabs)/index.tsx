@@ -35,6 +35,8 @@ import { confirmAction } from '../../src/utils/notify';
 import { CategoryIcon } from '../../src/components/CategoryIcon';
 import { AnimatedAvatar } from '../../src/components/AnimatedAvatar';
 import { BrandLogo } from '../../src/components/BrandLogo';
+import { FadeInView } from '../../src/components/FadeInView';
+import { PressableScale } from '../../src/components/PressableScale';
 
 export default function HomeScreen() {
   const { theme } = useTheme();
@@ -192,6 +194,7 @@ export default function HomeScreen() {
         )}
 
         {/* Calm, Easy-to-Understand Balance Card */}
+        <FadeInView index={0}>
         <View
           style={[
             styles.card,
@@ -257,8 +260,10 @@ export default function HomeScreen() {
         </View>
 
         {/* Clear Everyday Quick-Action Row */}
+        </FadeInView>
+        <FadeInView index={1}>
         <View style={styles.quickRow}>
-          <Pressable
+          <PressableScale
             onPress={() => router.push('/voice-modal')}
             style={[
               styles.quickBtn,
@@ -277,9 +282,9 @@ export default function HomeScreen() {
                 Log multiple at once
               </Text>
             </View>
-          </Pressable>
+          </PressableScale>
 
-          <Pressable
+          <PressableScale
             onPress={() => router.push('/transaction-modal')}
             style={[
               styles.quickBtn,
@@ -300,8 +305,9 @@ export default function HomeScreen() {
                 With calculator
               </Text>
             </View>
-          </Pressable>
+          </PressableScale>
         </View>
+        </FadeInView>
 
         {/* Upcoming Bills (Only prominent when bills exist!) */}
         {forecast.upcomingItems.length > 0 && (
@@ -439,7 +445,7 @@ export default function HomeScreen() {
           </View>
         ) : (
           <View style={{ gap: 10 }}>
-            {postedTransactions.map((tx) => {
+            {postedTransactions.map((tx, txIndex) => {
               const cat = tx.categoryId ? categoryMap.get(tx.categoryId) : null;
               const acc = accountMap.get(tx.accountId);
               const destAcc = tx.toAccountId ? accountMap.get(tx.toAccountId) : null;
@@ -459,8 +465,8 @@ export default function HomeScreen() {
                   : tx.amountMinor;
 
               return (
+                <FadeInView key={tx.id} index={txIndex + 2}>
                 <View
-                  key={tx.id}
                   style={[
                     styles.txCard,
                     {
@@ -518,6 +524,7 @@ export default function HomeScreen() {
                     </Pressable>
                   </View>
                 </View>
+                </FadeInView>
               );
             })}
           </View>

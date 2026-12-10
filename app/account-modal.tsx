@@ -212,7 +212,7 @@ export default function AccountModal() {
               Credit Card Billing Cycle
             </Text>
             <View style={{ flexDirection: 'row', gap: 10 }}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
                   Statement Day (1–31)
                 </Text>
@@ -231,7 +231,7 @@ export default function AccountModal() {
                   ]}
                 />
               </View>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
                   Due Day (1–31)
                 </Text>
@@ -313,7 +313,15 @@ const styles = StyleSheet.create({
   label: { fontSize: 12, fontWeight: '700' },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { paddingHorizontal: 14, paddingVertical: 8, borderWidth: 1 },
-  input: { borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
+  input: {
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    minWidth: 0,
+    flexShrink: 1,
+    maxWidth: '100%',
+  },
   ccSection: { borderWidth: 1, padding: 14, gap: 10 },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4 },
   saveBtn: { paddingVertical: 15, alignItems: 'center', marginTop: 10 },
