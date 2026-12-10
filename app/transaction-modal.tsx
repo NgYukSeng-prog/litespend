@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { notify } from '../src/utils/notify';
 import {
-  Alert,
   Keyboard,
   Pressable,
   ScrollView,
@@ -117,16 +117,16 @@ export default function TransactionModal() {
   const handleSave = async () => {
     const evaluated = evaluateCalculatorExpression(amountExpr);
     if (evaluated === null || evaluated <= 0) {
-      Alert.alert('Enter an Amount', 'Use the calculator keyboard below to enter an amount.');
+      notify('Enter an Amount', 'Use the calculator keyboard below to enter an amount.');
       openCalculatorKeyboard();
       return;
     }
     if (!sourceAccount) {
-      Alert.alert('No Account', 'Please create a wallet/account first.');
+      notify('No Account', 'Please create a wallet/account first.');
       return;
     }
     if (type === 'transfer' && (!destAccount || destAccount.id === sourceAccount.id)) {
-      Alert.alert('Select Destination Wallet', 'Choose two different wallets for a transfer.');
+      notify('Select Destination Wallet', 'Choose two different wallets for a transfer.');
       return;
     }
 
@@ -164,7 +164,7 @@ export default function TransactionModal() {
       });
       router.back();
     } catch (err) {
-      Alert.alert('Could Not Save', err instanceof Error ? err.message : 'Unknown error');
+      notify('Could Not Save', err instanceof Error ? err.message : 'Unknown error');
     }
   };
 

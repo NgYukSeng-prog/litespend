@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,18 +9,28 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Google from 'expo-auth-session/providers/google';
-import { CheckCircle2, ChevronDown, ChevronUp, Database, X } from 'lucide-react-native';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Database,
+  X,
+} from 'lucide-react-native';
 import { useTheme } from '../src/theme/ThemeContext';
 import { useAppData } from '../src/state/AppDataContext';
 import {
   getGoogleOAuthConfig,
-  isGoogleAuthConfigured,
   testNeonBackendHealth,
 } from '../src/services/googleAuth';
 import { AnimatedAvatar } from '../src/components/AnimatedAvatar';
 import { AvatarPicker } from '../src/components/AvatarPicker';
 import type { AvatarId } from '../src/types/domain';
+import { notify } from '../src/utils/notify';
+
+const CUSTOM_GOOGLE_CLIENT_ID_KEY = '@litespend/custom_google_web_client_id';
 
 export default function AuthModal() {
   const { theme } = useTheme();
@@ -40,15 +49,31 @@ export default function AuthModal() {
   const [password, setPassword] = useState('');
   const [selectedAvatar, setSelectedAvatar] = useState<AvatarId>(avatarId);
   const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
 
   const [showServerBox, setShowServerBox] = useState(false);
   const [apiInput, setApiInput] = useState(backendApiUrl);
+  const [googleClientInput, setGoogleClientInput] = useState(
+    getGoogleOAuthConfig().webClientId
+  );
   const [healthStatus, setHealthStatus] = useState<string | null>(null);
 
+  useEffect(() => {
+    AsyncStorage.getItem(CUSTOM_GOOGLE_CLIENT_ID_KEY)
+      .then((val) => {
+        if (val) setGoogleClientInput(val);
+      })
+      .catch(() => {});
+  }, []);
+
   const googleCfg = getGoogleOAuthConfig();
-  const googleReady = isGoogleAuthConfigured();
+  const activeWebClientId = googleClientInput.trim() || googleCfg.webClientId;
+  const googleReady = Boolean(
+    activeWebClientId || googleCfg.iosClientId || googleCfg.androidClientId
+  );
+
   const [request, response, promptAsync] = Google.useAuthRequest({
-    webClientId: googleCfg.webClientId || 'unconfigured',
+    webClientId: activeWebClientId || 'unconfigured',
     iosClientId: googleCfg.iosClientId || undefined,
     androidClientId: googleCfg.androidClientId || undefined,
   });
@@ -60,14 +85,20 @@ export default function AuthModal() {
       if (idToken || accessToken) {
         void signInWithGoogle({ idToken, accessToken })
           .then(() => router.back())
-          .catch((err) =>
-            Alert.alert('Google Sign-In Failed', err instanceof Error ? err.message : 'Error')
-          );
+          .catch((err) => {
+            const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
+            setFeedback({ kind: 'error', text: msg });
+            notify('Google Sign-In Failed', msg);
+          });
       }
+    } else if (response?.type === 'error') {
+      const msg = response.error?.message ?? 'Google OAuth sign-in was cancelled or rejected.';
+      setFeedback({ kind: 'error', text: msg });
     }
   }, [response, signInWithGoogle, router]);
 
   const handleSubmit = async () => {
+    setFeedback(null);
     setSubmitting(true);
     try {
       await loginWithEmail({
@@ -79,16 +110,47 @@ export default function AuthModal() {
       });
       router.back();
     } catch (err) {
-      Alert.alert('Account Error', err instanceof Error ? err.message : 'Unable to sign in.');
+      const msg = err instanceof Error ? err.message : 'Unable to sign in.';
+      setFeedback({ kind: 'error', text: msg });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleTestNeon = async () => {
+  const handleGooglePress = async () => {
+    setFeedback(null);
+    if (!googleReady) {
+      setShowServerBox(true);
+      setFeedback({
+        kind: 'info',
+        text: 'Google Sign-In needs a Google OAuth Web Client ID. Paste your Client ID below (or use Create Account / Sign In above right away).',
+      });
+      return;
+    }
+    if (!request) {
+      setFeedback({
+        kind: 'info',
+        text: 'Preparing Google OAuth session—please tap Continue with Google again in a second.',
+      });
+      return;
+    }
+    await promptAsync();
+  };
+
+  const handleSaveAndTestConfig = async () => {
     await saveBackendApiUrl(apiInput);
-    const res = await testNeonBackendHealth(apiInput);
-    setHealthStatus(res.message);
+    const cleanedGoogleId = googleClientInput.trim();
+    if (cleanedGoogleId) {
+      await AsyncStorage.setItem(CUSTOM_GOOGLE_CLIENT_ID_KEY, cleanedGoogleId);
+    } else {
+      await AsyncStorage.removeItem(CUSTOM_GOOGLE_CLIENT_ID_KEY);
+    }
+    if (apiInput.trim()) {
+      const res = await testNeonBackendHealth(apiInput);
+      setHealthStatus(res.message);
+    } else {
+      setHealthStatus('Saved OAuth Client ID (using local device storage).');
+    }
   };
 
   return (
@@ -111,7 +173,10 @@ export default function AuthModal() {
           ]}
         >
           <Pressable
-            onPress={() => setMode('register')}
+            onPress={() => {
+              setMode('register');
+              setFeedback(null);
+            }}
             style={[
               styles.segmentBtn,
               {
@@ -130,7 +195,10 @@ export default function AuthModal() {
             </Text>
           </Pressable>
           <Pressable
-            onPress={() => setMode('login')}
+            onPress={() => {
+              setMode('login');
+              setFeedback(null);
+            }}
             style={[
               styles.segmentBtn,
               {
@@ -149,6 +217,35 @@ export default function AuthModal() {
             </Text>
           </Pressable>
         </View>
+
+        {/* Visible Inline Feedback Banner (Works on iOS, Android, and Mobile Web) */}
+        {feedback && (
+          <View
+            style={[
+              styles.feedbackBanner,
+              {
+                backgroundColor:
+                  feedback.kind === 'error' ? theme.colors.dangerSoft : theme.colors.warningSoft,
+                borderRadius: theme.radii.input,
+              },
+            ]}
+          >
+            <AlertCircle
+              size={16}
+              color={feedback.kind === 'error' ? theme.colors.danger : theme.colors.warning}
+            />
+            <Text
+              style={{
+                flex: 1,
+                fontSize: 13,
+                fontWeight: '600',
+                color: feedback.kind === 'error' ? theme.colors.danger : theme.colors.warning,
+              }}
+            >
+              {feedback.text}
+            </Text>
+          </View>
+        )}
 
         {/* Animated Avatar Selection on Registration */}
         {mode === 'register' && (
@@ -249,39 +346,32 @@ export default function AuthModal() {
         </View>
 
         <Pressable
-          onPress={() => {
-            if (!googleReady) {
-              Alert.alert(
-                'Google OAuth Client ID Needed',
-                'Set EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID in .env to enable Google pop-up sign-in, or sign in with Email & Password above.'
-              );
-              return;
-            }
-            void promptAsync();
-          }}
-          disabled={googleReady && !request}
-          style={[
+          onPress={() => void handleGooglePress()}
+          style={({ pressed }) => [
             styles.googleBtn,
             {
               backgroundColor: theme.colors.surface,
               borderColor: theme.colors.border,
               borderRadius: theme.radii.button,
+              opacity: pressed ? 0.75 : 1,
             },
           ]}
         >
           <Text style={{ fontWeight: '800', color: theme.colors.textPrimary }}>
-            Continue with Google
+            {googleReady ? 'Continue with Google' : 'Continue with Google (Setup Required)'}
           </Text>
         </Pressable>
 
-        {/* NeonDB Backend Server URL Config */}
+        {/* NeonDB Backend & Google OAuth Setup */}
         <Pressable
           onPress={() => setShowServerBox((v) => !v)}
           style={styles.serverToggle}
         >
           <Database size={14} color={theme.colors.transfer} />
           <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textSecondary, flex: 1 }}>
-            {backendApiUrl ? `NeonDB API: ${backendApiUrl}` : 'Connect NeonDB Backend Server (Optional)'}
+            {backendApiUrl
+              ? `NeonDB API: ${backendApiUrl}`
+              : 'Connect NeonDB Server & Google OAuth'}
           </Text>
           {showServerBox ? (
             <ChevronUp size={15} color={theme.colors.textMuted} />
@@ -301,14 +391,34 @@ export default function AuthModal() {
               },
             ]}
           >
-            <Text style={{ fontSize: 12, color: theme.colors.textSecondary }}>
-              Enter your deployed NeonDB API URL (or http://localhost:8787 when running `npm run api`). Leave blank for local device accounts.
+            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}>
+              1. Google OAuth Web Client ID (for Google Sign-In)
+            </Text>
+            <TextInput
+              value={googleClientInput}
+              onChangeText={setGoogleClientInput}
+              autoCapitalize="none"
+              placeholder="123456789-xxxx.apps.googleusercontent.com"
+              placeholderTextColor={theme.colors.textMuted}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.textPrimary,
+                  borderRadius: theme.radii.input,
+                },
+              ]}
+            />
+
+            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}>
+              2. NeonDB API Server URL (for Cloud Sync)
             </Text>
             <TextInput
               value={apiInput}
               onChangeText={setApiInput}
               autoCapitalize="none"
-              placeholder="https://your-litespend-api.vercel.app"
+              placeholder="http://localhost:8787 or https://your-api.vercel.app"
               placeholderTextColor={theme.colors.textMuted}
               style={[
                 styles.input,
@@ -321,7 +431,7 @@ export default function AuthModal() {
               ]}
             />
             <Pressable
-              onPress={() => void handleTestNeon()}
+              onPress={() => void handleSaveAndTestConfig()}
               style={[
                 styles.testBtn,
                 { backgroundColor: theme.colors.transfer, borderRadius: theme.radii.button },
@@ -329,7 +439,7 @@ export default function AuthModal() {
             >
               <CheckCircle2 size={15} color="#FFFFFF" />
               <Text style={{ fontWeight: '700', color: '#FFFFFF', fontSize: 13 }}>
-                Save & Test NeonDB Connection
+                Save & Test Connection
               </Text>
             </Pressable>
             {healthStatus && (
@@ -355,6 +465,12 @@ const styles = StyleSheet.create({
   scroll: { padding: 20, gap: 16, paddingBottom: 40 },
   segmentBar: { flexDirection: 'row', padding: 4 },
   segmentBtn: { flex: 1, paddingVertical: 9, alignItems: 'center' },
+  feedbackBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 12,
+  },
   previewRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   input: { borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
   primaryBtn: { paddingVertical: 14, alignItems: 'center' },

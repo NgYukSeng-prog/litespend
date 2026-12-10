@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { notify } from '../../src/utils/notify';
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -66,7 +66,7 @@ export default function BudgetsScreen() {
   const handleSaveBudget = async () => {
     const limitNum = Number(bLimitStr);
     if (!Number.isFinite(limitNum) || limitNum <= 0) {
-      Alert.alert('Invalid Limit', 'Enter a positive budget limit.');
+      notify('Invalid Limit', 'Enter a positive budget limit.');
       return;
     }
     const capNum = bCapStr.trim() ? Number(bCapStr) : null;
@@ -92,11 +92,11 @@ export default function BudgetsScreen() {
   const handleSaveRecurring = async () => {
     const amt = Number(rAmountStr);
     if (!rNote.trim() || !Number.isFinite(amt) || amt <= 0) {
-      Alert.alert('Missing Details', 'Enter a bill name and positive amount.');
+      notify('Missing Details', 'Enter a bill name and positive amount.');
       return;
     }
     if (!accounts[0]) {
-      Alert.alert('No Account', 'Create an account first.');
+      notify('No Account', 'Create an account first.');
       return;
     }
     const now = Date.now();

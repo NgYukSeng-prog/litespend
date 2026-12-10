@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { confirmAction } from '../../src/utils/notify';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
@@ -91,14 +91,9 @@ export default function HomeScreen() {
   );
 
   const confirmDelete = (id: string, label: string) => {
-    Alert.alert('Delete Transaction', `Remove "${label}" and reverse its balance impact?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => void deleteTransaction(id),
-      },
-    ]);
+    confirmAction('Delete Transaction', `Remove "${label}" and reverse its balance impact?`, () => {
+      void deleteTransaction(id);
+    });
   };
 
   return (

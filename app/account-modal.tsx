@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { notify } from '../src/utils/notify';
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -58,7 +58,7 @@ export default function AccountModal() {
 
   const handleSave = async () => {
     if (!name.trim()) {
-      Alert.alert('Missing Name', 'Please enter an account name.');
+      notify('Missing Name', 'Please enter an account name.');
       return;
     }
     const now = Date.now();

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { notify } from '../src/utils/notify';
 import {
   ActivityIndicator,
-  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -138,7 +138,7 @@ export default function VoiceModal() {
     try {
       const perm = await AudioModule.requestRecordingPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert(
+        notify(
           'Microphone Permission Required',
           'Enable microphone access or type/paste your spoken note below.'
         );
@@ -153,7 +153,7 @@ export default function VoiceModal() {
         setElapsedSec((s) => s + 1);
       }, 1000);
     } catch {
-      Alert.alert(
+      notify(
         'Audio Recorder Unavailable',
         'You can still type or paste a multi-expense transcript below to test AI splitting.'
       );
@@ -216,7 +216,7 @@ export default function VoiceModal() {
       setDrafts(nextDrafts);
       setStage('confirm');
     } catch (err) {
-      Alert.alert(
+      notify(
         'Parsing Failed',
         err instanceof Error ? err.message : 'Unable to parse voice recording.'
       );
@@ -278,7 +278,7 @@ export default function VoiceModal() {
       );
       router.back();
     } catch (err) {
-      Alert.alert('Commit Failed', err instanceof Error ? err.message : 'Error saving batch');
+      notify('Commit Failed', err instanceof Error ? err.message : 'Error saving batch');
     } finally {
       setCommitting(false);
     }

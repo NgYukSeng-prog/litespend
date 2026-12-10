@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
+import { notify } from '../../src/utils/notify';
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -78,7 +78,7 @@ export default function SettingsScreen() {
 
   const handleCreateLedger = async () => {
     if (!newLedgerName.trim()) {
-      Alert.alert('Missing Name', 'Enter a book name (e.g. Travel, Side Hustle).');
+      notify('Missing Name', 'Enter a book name (e.g. Travel, Side Hustle).');
       return;
     }
     const now = Date.now();
@@ -105,7 +105,7 @@ export default function SettingsScreen() {
         `${tx.dateIso},${tx.type},${tx.amountMinor},${tx.currency},"${tx.note.replace(/"/g, '""')}","${tx.tags.join(' ')}"`
     );
     const csv = [header, ...rows].join('\n');
-    Alert.alert(
+    notify(
       'CSV Ready',
       `Exported ${rows.length} record(s) from "${activeLedger?.name ?? 'Personal'}" (${csv.length} bytes).`
     );
