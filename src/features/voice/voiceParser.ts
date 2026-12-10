@@ -238,9 +238,18 @@ function detectTransactionType(clause: string): TransactionType {
 }
 
 const CATEGORY_KEYWORDS: Array<{ keywords: RegExp; categoryName: string }> = [
-  { keywords: /\b(coffee|latte|espresso|americano|cappuccino|mocha|boba|tea|matcha|starbucks|cafe|drink|juice|smoothie)\b/i, categoryName: 'Coffee & Drinks' },
-  { keywords: /\b(vegetable|vegetables|veggie|veggies|grocer|supermarket|mart|milk|eggs|produce|fruit|fruits|meat|fish|chicken)\b/i, categoryName: 'Groceries' },
-  { keywords: /\b(lunch|dinner|breakfast|brunch|meal|restaurant|pizza|burger|sushi|dining|food\s+and\s+beverage|food|cake|pastry|bakery|bread|dessert|snack|noodles|rice)\b/i, categoryName: 'Dining' },
+  {
+    keywords: /\b(coffee|latte|espresso|americano|cappuccino|mocha|kopi|teh|boba|milk\s*tea|bubble\s*tea|tea|matcha|starbucks|cafe|drink|juice|smoothie)\b/i,
+    categoryName: 'Coffee & Drinks',
+  },
+  {
+    keywords: /\b(vegetable|vegetables|veggie|veggies|grocer|supermarket|mart|yogurt|yoghurt|milk|eggs|produce|fruit|fruits|meat|fish|chicken)\b/i,
+    categoryName: 'Groceries',
+  },
+  {
+    keywords: /\b(hotpot|hot\s*pot|steamboat|bbq|mookata|lok\s*lok|dim\s*sum|ramen|sushi|noodles|rice|nasi\s*lemak|chicken\s*rice|roti|burger|pizza|pasta|steak|lunch|dinner|breakfast|supper|brunch|meal|restaurant|mamak|kopitiam|dining|food\s+and\s+beverage|food|cake|pastry|bakery|bread|dessert|snack|ice\s*cream)\b/i,
+    categoryName: 'Dining',
+  },
   { keywords: /\b(uber|grab|taxi|bus|train|metro|mrt|subway|gas|fuel|petrol|parking|toll|transport)\b/i, categoryName: 'Transport' },
   { keywords: /\b(electric|water|internet|wifi|phone\s+bill|utility|utilities|bill)\b/i, categoryName: 'Bills & Utilities' },
   { keywords: /\b(rent|mortgage|condo|apartment)\b/i, categoryName: 'Housing & Rent' },
@@ -327,9 +336,19 @@ const ITEM_KEYWORD_LABELS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /\blatte\b/i, label: 'Latte' },
   { pattern: /\bespresso\b/i, label: 'Espresso' },
   { pattern: /\bcappuccino\b/i, label: 'Cappuccino' },
-  { pattern: /\bboba\b/i, label: 'Boba Tea' },
+  { pattern: /\bbubble\s*tea\b|\bmilk\s*tea\b|\bboba\b/i, label: 'Milk Tea' },
   { pattern: /\bmatcha\b/i, label: 'Matcha' },
+  { pattern: /\bkopi\b/i, label: 'Kopi' },
+  { pattern: /\bteh\b/i, label: 'Teh' },
   { pattern: /\btea\b/i, label: 'Tea' },
+  { pattern: /\bhot\s*pot\b|\bhotpot\b/i, label: 'Hotpot' },
+  { pattern: /\bsteamboat\b/i, label: 'Steamboat' },
+  { pattern: /\byoghu?rt\b/i, label: 'Yogurt' },
+  { pattern: /\bdim\s*sum\b/i, label: 'Dim Sum' },
+  { pattern: /\bramen\b/i, label: 'Ramen' },
+  { pattern: /\bnasi\s*lemak\b/i, label: 'Nasi Lemak' },
+  { pattern: /\bchicken\s*rice\b/i, label: 'Chicken Rice' },
+  { pattern: /\bice\s*cream\b/i, label: 'Ice Cream' },
   { pattern: /\bvegetables?\b/i, label: 'Vegetable' },
   { pattern: /\bveggies?\b/i, label: 'Veggies' },
   { pattern: /\bcake\b/i, label: 'Cake' },
@@ -373,20 +392,14 @@ function cleanMerchantNote(clause: string): string {
   }
 
   let cleaned = normalizeSpokenNumbers(clause)
-    .replace(
-      /^(?:first|second|third|fourth|fifth|next|then|also|and\s+then|and|lastly|finally)[,:\s]+/i,
-      ''
-    )
-    .replace(/\b(?:um+|uh+|like)\b,?\s*/gi, '')
-    // Strip boilerplate intro verbs & buying phrases
-    .replace(
-      /\b(?:i\s+have\s+it|i\s+have\s+|i'm\s+|i\s+am\s+|i\s+)?(?:also\s+)?(?:spent|spend|spending|paid|pay|paying|bought|buy|buying|purchased|purchase|drinking|drink|eating|eat|ordered|order|got|cost\s+me)\b/gi,
-      ''
-    )
-    .replace(/\b(?:in\s+buying|for\s+buying|to\s+buy|on\s+buying|i\s+mean)\b/gi, '')
     // Strip payment-method suffix like "using my e-wallet" / "with my credit card" / "by cash"
     .replace(
       /\b(?:using|with|via|by|on)\s+(?:my\s+)?(?:e-?wallet|credit\s*card|debit\s*card|card|cash|bank|grabpay|tng|apple\s*pay)\b/gi,
+      ''
+    )
+    // Strip trailing companion/context phrases
+    .replace(
+      /\b(?:with\s+(?:my\s+)?(?:girlfriend|boyfriend|wife|husband|partner|friends?|family|colleagues?)|for\s+myself)\b/gi,
       ''
     )
     // Strip relative date words
@@ -395,12 +408,28 @@ function cleanMerchantNote(clause: string): string {
     .replace(/(?:[$€£¥]|rm|s\$)\s*\d+(?:\.\d{1,2})?/gi, '')
     .replace(/\b\d+(?:\.\d{1,2})?\s*(?:dollars?|bucks?|ringgit|rm|sgd|usd|eur|gbp|yen|cents?)\b/gi, '')
     .replace(/\b\d+(?:\.\d{1,2})?\b/g, '')
-    // Strip dangling prepositions left behind
-    .replace(/^\s*(?:on|for|at|in|to|of|with|from|and|the|a|an|it|over)\b\s*/gi, '')
-    .replace(/\s*\b(?:on|for|at|in|to|with|and|the|a|an|it|over)\s*$/gi, '')
     .replace(/#\w+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+
+  // Iteratively strip conversational fillers, spending verb fragments, and leading prepositions/articles
+  let prev = '';
+  while (cleaned && cleaned !== prev) {
+    prev = cleaned;
+    cleaned = cleaned
+      .replace(
+        /^(?:um+|uh+|er+|ah+|so|well|and|then|also|basically|actually|first|second|third|fourth|fifth|next|and\s+then|lastly|finally)[,:\s]+/i,
+        ''
+      )
+      .replace(
+        /^(?:i\s+have\s+purchased|i\s+purchased|have\s+purchased|purchased|i\s+bought|i\s+spent|i\s+paid|i\s+have\s+it|i\s+have|i'm|i\s+am|is\s+on|was\s+on|is\s+for|was\s+for|spent\s+on|paid\s+for|spend\s+on|in\s+buying|for\s+buying|to\s+buy|on\s+buying|i\s+mean|spent|spend|spending|paid|pay|paying|bought|buy|buying|purchase|drinking|drink|eating|eat|ordered|order|got|cost\s+me)\b[,:\s]*/i,
+        ''
+      )
+      .replace(/^(?:on|for|at|to|of|in|my|the|a|an|some|it|over)\b[,:\s]*/i, '')
+      .replace(/\s*\b(?:on|for|at|in|to|with|and|the|a|an|it|over)\s*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
 
   if (!cleaned) {
     cleaned = clause.replace(/\s+/g, ' ').trim();

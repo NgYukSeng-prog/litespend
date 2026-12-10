@@ -145,7 +145,8 @@ Categories: ${cats}.
 Accounts: ${accs}.
 Split speech into 1-15+ transactions (expense, income, transfer, reimbursement).
 Handle paired items ("coffee and name card for $2 and $5" -> 2 items), relative dates, and inline self-corrections ("20, actually 25" -> 25).
-Summarize merchant_or_note cleanly (e.g. "Coffee", "Name Card"). Match category_name and account_name from the lists above (null if unspoken).`;
+merchant_or_note MUST be a concise 1-3 word noun phrase (e.g., "Yogurt", "Hotpot", "Coffee", "Name Card"), NEVER a raw speech fragment with fillers ("um", "so", "is on", "my") or companion tails ("with my girlfriend").
+Always match the closest valid category_name from Categories above; use "Other" only when no category reasonably fits. Match account_name from Accounts above (null if unspoken).`;
 }
 
 async function invokeGeminiPass(params: {

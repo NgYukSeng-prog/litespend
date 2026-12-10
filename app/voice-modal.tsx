@@ -297,7 +297,7 @@ export default function VoiceModal() {
     setStage('parsing');
 
     try {
-      const { response } = await parseVoiceTransactions({
+      const { response, source } = await parseVoiceTransactions({
         audioBase64,
         audioMimeType,
         transcript: spokenText || undefined,
@@ -307,7 +307,7 @@ export default function VoiceModal() {
         currentDateIso: getTodayIso(),
       });
 
-      if (!entitlement.isPro) {
+      if (!entitlement.isPro && source === 'edge_gemini' && response.transactions.length > 0) {
         await recordVoiceTrialUse();
       }
 

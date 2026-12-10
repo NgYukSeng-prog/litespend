@@ -242,4 +242,27 @@ describe('AI Voice-to-Multi-Expense Parser', () => {
     expect(parsed.transactions[2].amount).toBe(19);
     expect(parsed.transactions[2].category_name).toBe('Dining');
   });
+
+  it('strips fillers/companions and maps Yogurt and Hot Pot accurately', () => {
+    const parsed = parseTranscriptLocally({
+      transcript:
+        'Um so  I have purchased  5 Ringgit on my yogurt  And 76 Ringgit is on Hot Pot with my girlfriend',
+      categories: [
+        ...CATEGORIES,
+        { id: 'cat_groceries', name: 'Groceries', kind: 'expense', icon: 'shopping-basket', color: '#10B981', sortOrder: 3, createdAt: NOW, updatedAt: NOW, deletedAt: null },
+      ],
+      accounts: ACCOUNTS,
+      defaultCurrency: 'MYR',
+      currentDateIso: '2026-12-10',
+    });
+
+    expect(parsed.transactions).toHaveLength(2);
+    expect(parsed.transactions[0].merchant_or_note).toBe('Yogurt');
+    expect(parsed.transactions[0].amount).toBe(5);
+    expect(parsed.transactions[0].category_name).not.toBe('Other');
+
+    expect(parsed.transactions[1].merchant_or_note).toBe('Hotpot');
+    expect(parsed.transactions[1].amount).toBe(76);
+    expect(parsed.transactions[1].category_name).toBe('Dining');
+  });
 });
