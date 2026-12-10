@@ -42,16 +42,54 @@ import {
 import {
   isFreeLiveSttSupported,
   isWebAudioRecorderSupported,
-  startFreeLiveStt,
-  startWebMediaRecorder,
-  type LiveSttController,
-  type WebAudioRecorderHandle,
 } from '../src/features/voice/freeStt';
 import { VoiceWaveform } from '../src/features/voice/VoiceWaveform';
 import { CategoryIcon } from '../src/components/CategoryIcon';
 import { notify } from '../src/utils/notify';
 
 type ModalStage = 'paywall' | 'recording' | 'parsing' | 'confirm';
+type VoiceLang = 'auto' | 'en-MY' | 'zh-CN' | 'ms-MY';
+
+const VOICE_LANG_OPTIONS: Array<{ id: VoiceLang; label: string }> = [
+  { id: 'auto', label: 'Auto (EN/中/BM)' },
+  { id: 'en-MY', label: 'EN' },
+  { id: 'zh-CN', label: '中文' },
+  { id: 'ms-MY', label: 'BM' },
+];
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onstart: (() => void) | null;
+  onresult: ((event: any) => void) | null;
+  onerror: ((event: any) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+function getPreferredWebAudioMimeType(): string | undefined {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return undefined;
+  }
+  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+  return candidates.find((m) => MediaRecorder.isTypeSupported(m));
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const base64 = result.includes(',') ? result.split(',')[1] : result;
+      resolve(base64);
+    };
+    reader.onerror = () => reject(new Error('Failed to read recorded audio.'));
+    reader.readAsDataURL(blob);
+  });
+}
 
 const TYPE_LABELS: Record<TransactionType, string> = {
   expense: 'Expense',
@@ -73,6 +111,8 @@ export default function VoiceModal() {
     accounts,
     categories,
     entitlement,
+    authSession,
+    backendApiUrl,
     toggleDevPro,
     recordVoiceTrialUse,
     commitBatch,
@@ -91,6 +131,7 @@ export default function VoiceModal() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [meterLevel, setMeterLevel] = useState(0.35);
   const [isLiveListening, setIsLiveListening] = useState(false);
+  const [voiceLang, setVoiceLang] = useState<VoiceLang>('auto');
   const [committing, setCommitting] = useState(false);
 
   const audioRecorder = useAudioRecorder({
@@ -100,11 +141,21 @@ export default function VoiceModal() {
   const recorderState = useAudioRecorderState(audioRecorder, 150);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const maxRecordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestTranscriptRef = useRef<string>('');
-  const sttControllerRef = useRef<LiveSttController | null>(null);
-  const webRecorderRef = useRef<WebAudioRecorderHandle | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const mediaMimeRef = useRef<string>('audio/webm');
 
   const freeSttAvailable = isFreeLiveSttSupported();
+  const canUseOnlineMediaRecorder =
+    Platform.OS === 'web' &&
+    Boolean(authSession?.mode === 'neondb' && backendApiUrl) &&
+    isWebAudioRecorderSupported() &&
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices?.getUserMedia);
   const currency = activeLedger?.currency ?? 'USD';
 
   useEffect(() => {
@@ -121,14 +172,6 @@ export default function VoiceModal() {
     }
   }, [recorderState.metering, recorderState.isRecording]);
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-      sttControllerRef.current?.stop();
-    };
-  }, []);
-
   const clearAllTimers = () => {
     if (timerRef.current) {
       clearInterval(timerRef.current);
@@ -138,7 +181,77 @@ export default function VoiceModal() {
       clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
     }
+    if (maxRecordTimerRef.current) {
+      clearTimeout(maxRecordTimerRef.current);
+      maxRecordTimerRef.current = null;
+    }
   };
+
+  const cleanupSpeechRecognition = () => {
+    const rec = recognitionRef.current;
+    if (rec) {
+      rec.onstart = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        rec.abort();
+      } catch {
+        // Ignore abort errors
+      }
+      recognitionRef.current = null;
+    }
+  };
+
+  const releaseWebMediaResources = () => {
+    const mr = mediaRecorderRef.current;
+    if (mr) {
+      mr.ondataavailable = null;
+      mr.onstop = null;
+      mr.onerror = null;
+      if (mr.state !== 'inactive') {
+        try {
+          mr.stop();
+        } catch {
+          // Ignore stop errors
+        }
+      }
+      mediaRecorderRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    audioChunksRef.current = [];
+  };
+
+  const cleanupAllCapture = () => {
+    clearAllTimers();
+    cleanupSpeechRecognition();
+    releaseWebMediaResources();
+    setIsLiveListening(false);
+  };
+
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const onPageHide = () => cleanupAllCapture();
+      const onVisChange = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          cleanupAllCapture();
+        }
+      };
+      window.addEventListener('pagehide', onPageHide);
+      document.addEventListener('visibilitychange', onVisChange);
+      return () => {
+        window.removeEventListener('pagehide', onPageHide);
+        document.removeEventListener('visibilitychange', onVisChange);
+        cleanupAllCapture();
+      };
+    }
+    return () => {
+      cleanupAllCapture();
+    };
+  }, []);
 
   const beginTimer = () => {
     setElapsedSec(0);
@@ -152,7 +265,6 @@ export default function VoiceModal() {
     latestTranscriptRef.current = capturedText;
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
     if (!capturedText.trim()) return;
-    // Automatically submit 2.2s after the user finishes speaking—no Stop button needed!
     silenceTimerRef.current = setTimeout(() => {
       void stopAndParse(latestTranscriptRef.current);
     }, 2200);
@@ -161,74 +273,119 @@ export default function VoiceModal() {
   const handleStartRecording = () => {
     setStatusError(null);
     latestTranscriptRef.current = '';
+    clearAllTimers();
+    cleanupSpeechRecognition();
+    releaseWebMediaResources();
 
     if (Platform.OS === 'web') {
-      let startedSomething = false;
-
-      // 1. Synchronous start for Free Live Web Speech STT (required for iOS Safari)
-      if (freeSttAvailable) {
-        try {
-          const controller = startFreeLiveStt({
-            onStart: () => {
-              setIsLiveListening(true);
-            },
-            onTranscript: (fullText) => {
-              setTranscriptInput(fullText);
-              setMeterLevel(0.45 + Math.random() * 0.45);
-              resetSilenceAutoSubmit(fullText);
-            },
-            onError: (errCode) => {
-              if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
-                clearAllTimers();
-                setIsLiveListening(false);
-                setStatusError(
-                  'Microphone / Speech permission blocked in browser. Allow microphone access or type/tap an example below.'
-                );
-              }
-            },
-            onEnd: () => {
-              setIsLiveListening(false);
-              // If speech recognition ended naturally after hearing words, auto-parse cleanly
-              if (latestTranscriptRef.current.trim()) {
-                clearAllTimers();
-                void stopAndParse(latestTranscriptRef.current);
-              }
-            },
-          });
-          if (controller) {
-            sttControllerRef.current = controller;
-            startedSomething = true;
-            setIsLiveListening(true);
-            beginTimer();
-          }
-        } catch {
-          // Fall through to MediaRecorder below
-        }
-      }
-
-      // 2. If SpeechRecognition isn't available, record audio via browser MediaRecorder
-      if (!startedSomething && isWebAudioRecorderSupported()) {
+      // Primary path: MediaRecorder + Gemini Native Audio (EN / 中文 / BM) when signed in to NeonDB
+      if (canUseOnlineMediaRecorder) {
         setIsLiveListening(true);
         beginTimer();
-        void startWebMediaRecorder()
-          .then((handle) => {
-            webRecorderRef.current = handle;
+        void navigator.mediaDevices
+          .getUserMedia({ audio: true })
+          .then((stream) => {
+            mediaStreamRef.current = stream;
+            const preferredMime = getPreferredWebAudioMimeType();
+            const recorder = preferredMime
+              ? new MediaRecorder(stream, { mimeType: preferredMime })
+              : new MediaRecorder(stream);
+            mediaMimeRef.current =
+              recorder.mimeType || preferredMime || 'audio/webm';
+            audioChunksRef.current = [];
+
+            recorder.ondataavailable = (ev) => {
+              if (ev.data && ev.data.size > 0) {
+                audioChunksRef.current.push(ev.data);
+              }
+            };
+            recorder.onerror = () => {
+              cleanupAllCapture();
+              setStatusError('Microphone recording error. Please try again.');
+            };
+            recorder.start(250);
+            mediaRecorderRef.current = recorder;
+
+            // Max 30s auto-stop & parse
+            maxRecordTimerRef.current = setTimeout(() => {
+              void stopAndParse();
+            }, 30000);
           })
-          .catch(() => {
-            setIsLiveListening(false);
-            if (timerRef.current) clearInterval(timerRef.current);
-            setStatusError(
-              'Could not access microphone. Please allow mic permission in browser settings, or type below.'
-            );
+          .catch((err) => {
+            cleanupAllCapture();
+            const msg =
+              err instanceof Error && err.name === 'NotAllowedError'
+                ? 'Microphone permission denied. Allow mic access in browser settings or type below.'
+                : 'Could not access microphone. Please allow mic permission or type below.';
+            setStatusError(msg);
           });
         return;
       }
 
-      if (!startedSomething) {
-        setStatusError(
-          'Live microphone speech is not supported in this browser. Type your expenses below or tap an example.'
-        );
+      // Fallback path: Browser Web Speech API (synchronous .start() inside tap handler for iOS Safari)
+      if (freeSttAvailable) {
+        try {
+          const SpeechRecCtor =
+            (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+          const rec: BrowserSpeechRecognition = new SpeechRecCtor();
+          const isIosWebKit =
+            typeof navigator !== 'undefined' &&
+            /iPad|iPhone|iPod|Safari/i.test(navigator.userAgent) &&
+            !/Chrome|CriOS|Edg/i.test(navigator.userAgent);
+
+          rec.lang = voiceLang === 'auto' ? 'en-MY' : voiceLang;
+          rec.continuous = !isIosWebKit;
+          rec.interimResults = true;
+
+          rec.onstart = () => {
+            setIsLiveListening(true);
+          };
+          rec.onresult = (event: any) => {
+            let text = '';
+            for (let i = 0; i < event.results.length; i++) {
+              text += event.results[i][0]?.transcript ?? '';
+            }
+            const trimmed = text.trim();
+            setTranscriptInput(trimmed);
+            setMeterLevel(0.45 + Math.random() * 0.45);
+            resetSilenceAutoSubmit(trimmed);
+          };
+          rec.onerror = (event: any) => {
+            const code = String(event?.error ?? '');
+            cleanupAllCapture();
+            if (code === 'not-allowed' || code === 'service-not-allowed') {
+              setStatusError(
+                'Microphone permission blocked in browser. Allow mic access or type below.'
+              );
+            } else if (code === 'no-speech') {
+              setStatusError('No speech detected. Tap Speak and talk clearly.');
+            } else if (code === 'audio-capture') {
+              setStatusError('No microphone detected or mic is in use by another app.');
+            } else if (code && code !== 'aborted') {
+              setStatusError(`Speech recognition error (${code}). Try again or type below.`);
+            }
+          };
+          rec.onend = () => {
+            setIsLiveListening(false);
+            if (latestTranscriptRef.current.trim()) {
+              clearAllTimers();
+              void stopAndParse(latestTranscriptRef.current);
+            }
+          };
+
+          recognitionRef.current = rec;
+          rec.start();
+          setIsLiveListening(true);
+          beginTimer();
+          return;
+        } catch {
+          cleanupAllCapture();
+        }
       }
+
+      setStatusError(
+        'Live microphone speech is not supported in this browser. Type your expenses below or tap an example.'
+      );
       return;
     }
 
@@ -256,21 +413,47 @@ export default function VoiceModal() {
   const stopAndParse = async (overrideText?: string) => {
     setStatusError(null);
     clearAllTimers();
-    if (sttControllerRef.current) {
-      sttControllerRef.current.stop();
-      sttControllerRef.current = null;
-    }
+    cleanupSpeechRecognition();
     setIsLiveListening(false);
 
     let audioBase64: string | undefined;
     let audioMimeType = 'audio/m4a';
 
-    if (webRecorderRef.current) {
-      const recorded = await webRecorderRef.current.stopAndReadBase64();
-      webRecorderRef.current = null;
-      if (recorded) {
-        audioBase64 = recorded.base64;
-        audioMimeType = recorded.mimeType;
+    if (Platform.OS === 'web' && mediaRecorderRef.current) {
+      const mr = mediaRecorderRef.current;
+      const recordedBlob = await new Promise<Blob | null>((resolve) => {
+        if (mr.state === 'inactive') {
+          resolve(
+            audioChunksRef.current.length > 0
+              ? new Blob(audioChunksRef.current, { type: mediaMimeRef.current })
+              : null
+          );
+          return;
+        }
+        mr.onstop = () => {
+          resolve(
+            audioChunksRef.current.length > 0
+              ? new Blob(audioChunksRef.current, { type: mediaMimeRef.current })
+              : null
+          );
+        };
+        try {
+          mr.stop();
+        } catch {
+          resolve(null);
+        }
+      });
+
+      const recordedMime = mediaMimeRef.current;
+      releaseWebMediaResources();
+
+      if (recordedBlob && recordedBlob.size > 0) {
+        try {
+          audioBase64 = await blobToBase64(recordedBlob);
+          audioMimeType = recordedMime;
+        } catch {
+          // Proceed with text if audio read fails
+        }
       }
     } else if (Platform.OS !== 'web' && recorderState.isRecording) {
       try {
@@ -301,6 +484,7 @@ export default function VoiceModal() {
         audioBase64,
         audioMimeType,
         transcript: spokenText || undefined,
+        languageHint: voiceLang,
         categories,
         accounts,
         defaultCurrency: currency,
@@ -320,7 +504,11 @@ export default function VoiceModal() {
         return;
       }
 
-      setOriginalTranscript(response.original_transcript || spokenText);
+      const resolvedTranscript = response.original_transcript || spokenText;
+      if (resolvedTranscript) {
+        setTranscriptInput(resolvedTranscript);
+      }
+      setOriginalTranscript(resolvedTranscript);
       setWarnings(response.warnings);
       const nextDrafts = buildDraftItemsFromVoiceResponse(
         response,
@@ -513,11 +701,42 @@ export default function VoiceModal() {
 
             <Text style={[styles.timerText, { color: theme.colors.textPrimary }]}>
               {isLiveListening || recorderState.isRecording
-                ? `Listening… pause 2s when finished (${formatTimer(elapsedSec)})`
-                : freeSttAvailable
-                ? 'Tap Speak and talk naturally'
-                : 'Speak or type your expenses below'}
+                ? canUseOnlineMediaRecorder
+                  ? `Recording… tap Stop when done (${formatTimer(elapsedSec)})`
+                  : `Listening… pause 2s when finished (${formatTimer(elapsedSec)})`
+                : 'Tap Speak and talk naturally'}
             </Text>
+
+            {/* Compact Language Selector */}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
+              {VOICE_LANG_OPTIONS.map((opt) => {
+                const active = voiceLang === opt.id;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => setVoiceLang(opt.id)}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      backgroundColor: active ? '#7CC4A8' : theme.colors.surface,
+                      borderColor: active ? '#7CC4A8' : theme.colors.border,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '700',
+                        color: active ? '#FFFFFF' : theme.colors.textSecondary,
+                      }}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
 
             <TextInput
               value={transcriptInput}
@@ -543,7 +762,7 @@ export default function VoiceModal() {
                     onPress={handleStartRecording}
                     style={[
                       styles.recordBtn,
-                      { backgroundColor: theme.colors.voiceMicBg, borderRadius: theme.radii.button },
+                      { backgroundColor: '#7CC4A8', borderRadius: theme.radii.button },
                     ]}
                   >
                     <Mic size={18} color="#FFFFFF" />
@@ -553,32 +772,45 @@ export default function VoiceModal() {
                     onPress={() => void stopAndParse()}
                     style={[
                       styles.recordBtn,
-                      { backgroundColor: theme.colors.accent, borderRadius: theme.radii.button },
+                      {
+                        backgroundColor: theme.colors.surface,
+                        borderColor: theme.colors.border,
+                        borderWidth: 1,
+                        borderRadius: theme.radii.button,
+                      },
                     ]}
                   >
-                    <Sparkles size={17} color={theme.colors.accentText} />
-                    <Text style={{ fontWeight: '800', color: theme.colors.accentText }}>
-                      Split Text
+                    <Sparkles size={17} color="#3D9970" />
+                    <Text style={{ fontWeight: '800', color: theme.colors.textPrimary }}>
+                      Extract
                     </Text>
                   </Pressable>
                 </>
               ) : (
-                <Pressable
-                  onPress={() => {
-                    clearAllTimers();
-                    sttControllerRef.current?.stop();
-                    sttControllerRef.current = null;
-                    setIsLiveListening(false);
-                  }}
-                  style={[
-                    styles.cancelListeningBtn,
-                    { borderColor: theme.colors.border, borderRadius: theme.radii.button },
-                  ]}
-                >
-                  <Text style={{ fontWeight: '700', color: theme.colors.textSecondary }}>
-                    Cancel Listening
-                  </Text>
-                </Pressable>
+                <>
+                  {canUseOnlineMediaRecorder && (
+                    <Pressable
+                      onPress={() => void stopAndParse()}
+                      style={[
+                        styles.recordBtn,
+                        { backgroundColor: '#F4977E', borderRadius: theme.radii.button },
+                      ]}
+                    >
+                      <Text style={styles.primaryBtnText}>Stop & Extract</Text>
+                    </Pressable>
+                  )}
+                  <Pressable
+                    onPress={cleanupAllCapture}
+                    style={[
+                      styles.cancelListeningBtn,
+                      { borderColor: theme.colors.border, borderRadius: theme.radii.button },
+                    ]}
+                  >
+                    <Text style={{ fontWeight: '700', color: theme.colors.textSecondary }}>
+                      Cancel
+                    </Text>
+                  </Pressable>
+                </>
               )}
             </View>
 
@@ -836,7 +1068,17 @@ export default function VoiceModal() {
               ]}
             >
               <Pressable
-                onPress={() => setStage('recording')}
+                onPress={() => {
+                  cleanupAllCapture();
+                  latestTranscriptRef.current = '';
+                  setTranscriptInput('');
+                  setOriginalTranscript('');
+                  setDrafts([]);
+                  setWarnings([]);
+                  setStatusError(null);
+                  setElapsedSec(0);
+                  setStage('recording');
+                }}
                 style={[
                   styles.backMiniBtn,
                   { borderColor: theme.colors.border, borderRadius: theme.radii.button },

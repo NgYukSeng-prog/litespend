@@ -67,6 +67,7 @@ export interface VoiceParseInput {
   audioBase64?: string;
   audioMimeType?: string;
   transcript?: string;
+  languageHint?: string;
   categories: Category[];
   accounts: Account[];
   defaultCurrency: string;
@@ -639,6 +640,7 @@ export async function parseVoiceTransactions(
     audio_base64: input.audioBase64,
     audio_mime_type: input.audioMimeType,
     transcript: input.transcript,
+    languageHint: input.languageHint,
     categoryNames: input.categories.map((c) => c.name),
     accountNames: input.accounts.map((a) => a.name),
     defaultCurrency: input.defaultCurrency,

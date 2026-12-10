@@ -31,8 +31,11 @@ import {
 
 interface ParseVoiceRequest {
   audio_base64?: string;
+  audioBase64?: string;
   audio_mime_type?: string;
+  audioMimeType?: string;
   transcript?: string;
+  languageHint?: string;
   categoryNames?: string[];
   categories?: Array<{ name: string; kind?: string }>;
   accountNames?: string[];
@@ -43,7 +46,7 @@ interface ParseVoiceRequest {
   current_date?: string;
 }
 
-const MAX_AUDIO_BASE64_BYTES = 6 * 1024 * 1024;
+const MAX_AUDIO_BASE64_BYTES = 4 * 1024 * 1024;
 const MAX_TRANSCRIPT_CHARS = 4000;
 
 function getUtcDateIso(): string {
@@ -79,15 +82,17 @@ export async function POST(req: Request) {
     }
 
     const body = (await req.json()) as ParseVoiceRequest;
-    if (!body.audio_base64 && !body.transcript?.trim()) {
+    const rawAudioBase64 = body.audio_base64 ?? body.audioBase64;
+    const rawAudioMimeType = body.audio_mime_type ?? body.audioMimeType;
+    if (!rawAudioBase64 && !body.transcript?.trim()) {
       return new Response(
-        JSON.stringify({ error: 'Provide either audio_base64 or transcript.' }),
+        JSON.stringify({ error: 'Provide either audioBase64 or transcript.' }),
         { status: 400, headers }
       );
     }
-    if (body.audio_base64 && body.audio_base64.length > MAX_AUDIO_BASE64_BYTES) {
+    if (rawAudioBase64 && rawAudioBase64.length > MAX_AUDIO_BASE64_BYTES) {
       return new Response(
-        JSON.stringify({ error: 'Audio recording too large. Keep clips under ~2 minutes.' }),
+        JSON.stringify({ error: 'Audio recording too large. Keep clips under 30 seconds (<= 3 MB).' }),
         { status: 413, headers }
       );
     }
@@ -210,6 +215,7 @@ export async function POST(req: Request) {
     return new Response(
       JSON.stringify({
         ...result.data,
+        transcript: result.data.original_transcript,
         meta: {
           model: result.modelUsed,
           retried: result.retried,

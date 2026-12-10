@@ -17,6 +17,7 @@ export interface CompactVoiceInput {
   audioBase64?: string;
   audioMimeType?: string;
   transcript?: string;
+  languageHint?: string;
   categoryNames: string[];
   accountNames: string[];
   defaultCurrency: string;
@@ -86,8 +87,11 @@ export const VOICE_RESPONSE_SCHEMA = {
  */
 export function buildCompactVoiceContext(raw: {
   audio_base64?: string;
+  audioBase64?: string;
   audio_mime_type?: string;
+  audioMimeType?: string;
   transcript?: string;
+  languageHint?: string;
   categoryNames?: unknown[];
   categories?: Array<{ name?: unknown }>;
   accountNames?: unknown[];
@@ -109,10 +113,13 @@ export function buildCompactVoiceContext(raw: {
     ? raw.accounts.map((a) => String(a?.name ?? '').trim()).filter(Boolean)
     : [];
 
+  const rawMime = (raw.audio_mime_type ?? raw.audioMimeType ?? 'audio/m4a').split(';')[0].trim();
+
   return {
-    audioBase64: raw.audio_base64,
-    audioMimeType: raw.audio_mime_type,
+    audioBase64: raw.audio_base64 ?? raw.audioBase64,
+    audioMimeType: rawMime || 'audio/m4a',
     transcript: raw.transcript,
+    languageHint: raw.languageHint,
     categoryNames,
     accountNames,
     defaultCurrency: (raw.defaultCurrency ?? raw.default_currency ?? 'USD').toUpperCase(),
@@ -137,13 +144,18 @@ export function needsAccuracyRetry(parsed: GeminiVoiceResult | null): boolean {
 
 function buildSystemPrompt(input: CompactVoiceInput): string {
   const cats = input.categoryNames.join(', ') || 'Dining, Coffee & Drinks, Groceries, Transport, Shopping, Bills & Utilities, Other, Salary';
-  const accs = input.accountNames.join(', ') || 'Cash Wallet, Main Bank, E-Wallet, Credit Card';
+  const accs = input.accountNames.join(', ') || 'Main Wallet';
+  const langLine =
+    input.languageHint && input.languageHint !== 'auto'
+      ? `Language hint: ${input.languageHint}. `
+      : '';
 
-  return `You are LiteSpend's double-entry voice parser.
-Date: ${input.localDate}. Currency: ${input.defaultCurrency}.
+  return `You are LiteSpend's double-entry multilingual voice parser.
+Date: ${input.localDate}. Currency: ${input.defaultCurrency}. ${langLine}
 Categories: ${cats}.
 Accounts: ${accs}.
-Split speech into 1-15+ transactions (expense, income, transfer, reimbursement).
+Accurately understand English, Chinese (Mandarin/Cantonese, Simplified & Traditional), Bahasa Melayu, and mixed Manglish (including spoken numbers like "five ringgit", "五块", "lima ringgit").
+Return the exact detected speech in original_transcript, and split speech into 1-15+ transactions (expense, income, transfer, reimbursement).
 Handle paired items ("coffee and name card for $2 and $5" -> 2 items), relative dates, and inline self-corrections ("20, actually 25" -> 25).
 merchant_or_note MUST be a concise 1-3 word noun phrase (e.g., "Yogurt", "Hotpot", "Coffee", "Name Card"), NEVER a raw speech fragment with fillers ("um", "so", "is on", "my") or companion tails ("with my girlfriend").
 Always match the closest valid category_name from Categories above; use "Other" only when no category reasonably fits. Match account_name from Accounts above (null if unspoken).`;
