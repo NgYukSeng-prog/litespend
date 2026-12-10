@@ -17,6 +17,7 @@ export default function Root({ children }: PropsWithChildren) {
         <meta name="apple-mobile-web-app-title" content="LiteSpend" />
         <meta name="theme-color" content="#FAF6F2" />
         <link rel="apple-touch-icon" href="/litespend/apple-touch-icon.png" />
+        <style>{'html, body { background-color: #FAF6F2; }'}</style>
         <ScrollViewStyleReset />
       </head>
       <body>{children}</body>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
   BarChart3,
@@ -170,7 +170,17 @@ export function AppHeader({
   const router = useRouter();
 
   return (
-    <View style={styles.headerRow}>
+    <View
+      style={[
+        styles.headerRow,
+        Platform.OS === 'web'
+          ? ({
+              paddingTop: 'max(12px, env(safe-area-inset-top))',
+              backgroundColor: '#FAF6F2',
+            } as any)
+          : undefined,
+      ]}
+    >
       <View style={styles.brandLeft}>
         <Pressable
           onPress={() => {
