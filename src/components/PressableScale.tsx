@@ -1,6 +1,11 @@
 import React from 'react';
 import { Pressable, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -9,20 +14,27 @@ interface PressableScaleProps extends Omit<PressableProps, 'style'> {
   children: React.ReactNode;
 }
 
-/** Pressable with a springy press-in/out scale for tactile, interactive feel. */
+/** Subtle, calm tactile press feedback (no rubbery bounce). */
 export function PressableScale({ style, children, onPressIn, onPressOut, ...rest }: PressableScaleProps) {
   const scale = useSharedValue(1);
-  const anim = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+  const opacity = useSharedValue(1);
+
+  const anim = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+    opacity: opacity.value,
+  }));
 
   return (
     <AnimatedPressable
       {...rest}
       onPressIn={(e) => {
-        scale.value = withSpring(0.96, { damping: 15, stiffness: 300 });
+        scale.value = withTiming(0.98, { duration: 100, easing: Easing.out(Easing.quad) });
+        opacity.value = withTiming(0.9, { duration: 100, easing: Easing.out(Easing.quad) });
         onPressIn?.(e);
       }}
       onPressOut={(e) => {
-        scale.value = withSpring(1, { damping: 12, stiffness: 260 });
+        scale.value = withTiming(1, { duration: 140, easing: Easing.out(Easing.quad) });
+        opacity.value = withTiming(1, { duration: 140, easing: Easing.out(Easing.quad) });
         onPressOut?.(e);
       }}
       style={[style, anim]}

@@ -46,7 +46,7 @@ function RootNavigator() {
       <Stack
         screenOptions={{
           headerShown: false,
-          animation: 'fade',
+          animation: 'simple_push',
           contentStyle: { backgroundColor: theme.colors.background },
         }}
       >
