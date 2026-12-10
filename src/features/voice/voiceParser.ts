@@ -522,18 +522,15 @@ export async function parseVoiceTransactions(
   const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 
-  const requestBody = JSON.stringify({
+  // Compact payload for /api/voice-parse (strip IDs, colors, icons, balances)
+  const compactBody = JSON.stringify({
     audio_base64: input.audioBase64,
     audio_mime_type: input.audioMimeType,
     transcript: input.transcript,
-    categories: input.categories.map((c) => ({ name: c.name, kind: c.kind })),
-    accounts: input.accounts.map((a) => ({
-      name: a.name,
-      type: a.type,
-      currency: a.currency,
-    })),
-    default_currency: input.defaultCurrency,
-    current_date: input.currentDateIso,
+    categoryNames: input.categories.map((c) => c.name),
+    accountNames: input.accounts.map((a) => a.name),
+    defaultCurrency: input.defaultCurrency,
+    localDate: input.currentDateIso,
   });
 
   if (neonApiUrl && session?.token && session.mode === 'neondb') {
@@ -545,7 +542,7 @@ export async function parseVoiceTransactions(
           'Content-Type': 'application/json',
           Authorization: `Bearer ${session.token}`,
         },
-        body: requestBody,
+        body: compactBody,
       });
 
       if (res.status === 401 || res.status === 403 || res.status === 429 || res.status === 413) {
@@ -583,7 +580,7 @@ export async function parseVoiceTransactions(
           'Content-Type': 'application/json',
           Authorization: `Bearer ${supabaseAnonKey}`,
         },
-        body: requestBody,
+        body: compactBody,
       });
 
       if (res.ok) {

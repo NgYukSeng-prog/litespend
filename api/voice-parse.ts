@@ -1,9 +1,10 @@
 /**
  * POST /api/voice-parse
  *
- * Server-side only Gemini 2.5 Flash Voice-to-Multi-Expense parser.
- * - Reads process.env.GEMINI_API_KEY strictly on the server.
- * - Validates Bearer session token and enforces per-user NeonDB abuse limits:
+ * Server-side only Gemini 3.5 Flash-Lite Voice-to-Multi-Expense parser.
+ * - Reads process.env.GEMINI_API_KEY and process.env.GEMINI_MODEL strictly on the server.
+ * - Validates Bearer session token and enforces per-user NeonDB abuse limits (1 credit per request,
+ *   even when the accuracy retry guardrail triggers):
  *     - Free tier: 5 lifetime parses (`voice_trial_used_count`)
  *     - Pro tier: 50 parses/day (`voice_daily_used_count` + `voice_daily_date`)
  */
@@ -15,6 +16,10 @@ import {
   verifySessionToken,
 } from './_lib/neon';
 import {
+  buildCompactVoiceContext,
+  parseWithGeminiGuardrail,
+} from './_lib/geminiVoice';
+import {
   evaluateVoiceQuota,
   FREE_VOICE_TRIAL_LIMIT,
   PRO_VOICE_DAILY_LIMIT,
@@ -25,53 +30,18 @@ interface ParseVoiceRequest {
   audio_base64?: string;
   audio_mime_type?: string;
   transcript?: string;
-  categories?: Array<{ name: string; kind: 'expense' | 'income' }>;
-  accounts?: Array<{ name: string; type: string; currency: string }>;
+  categoryNames?: string[];
+  categories?: Array<{ name: string; kind?: string }>;
+  accountNames?: string[];
+  accounts?: Array<{ name: string; type?: string; currency?: string }>;
+  defaultCurrency?: string;
   default_currency?: string;
+  localDate?: string;
   current_date?: string;
 }
 
-const MAX_AUDIO_BASE64_BYTES = 6 * 1024 * 1024; // ~4.5 MB audio guard
+const MAX_AUDIO_BASE64_BYTES = 6 * 1024 * 1024;
 const MAX_TRANSCRIPT_CHARS = 4000;
-
-const RESPONSE_SCHEMA = {
-  type: 'OBJECT',
-  required: ['original_transcript', 'transactions', 'warnings'],
-  properties: {
-    original_transcript: { type: 'STRING' },
-    transactions: {
-      type: 'ARRAY',
-      items: {
-        type: 'OBJECT',
-        required: [
-          'type',
-          'amount',
-          'currency',
-          'merchant_or_note',
-          'category_name',
-          'account_name',
-          'to_account_name',
-          'date_iso',
-          'tags',
-          'confidence',
-        ],
-        properties: {
-          type: { type: 'STRING', enum: ['expense', 'income', 'transfer', 'reimbursement'] },
-          amount: { type: 'NUMBER' },
-          currency: { type: 'STRING' },
-          merchant_or_note: { type: 'STRING' },
-          category_name: { type: 'STRING' },
-          account_name: { type: 'STRING', nullable: true },
-          to_account_name: { type: 'STRING', nullable: true },
-          date_iso: { type: 'STRING' },
-          tags: { type: 'ARRAY', items: { type: 'STRING' } },
-          confidence: { type: 'STRING', enum: ['high', 'medium', 'low'] },
-        },
-      },
-    },
-    warnings: { type: 'ARRAY', items: { type: 'STRING' } },
-  },
-};
 
 function getUtcDateIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -84,12 +54,14 @@ export async function OPTIONS(req: Request) {
 export async function POST(req: Request) {
   const headers = getCorsHeaders(req);
 
-  // 1. Authenticate caller
   const token = extractBearerToken(req);
   const claims = token ? verifySessionToken(token) : null;
   if (!claims) {
     return new Response(
-      JSON.stringify({ error: 'Authentication required to use AI Voice parsing.', code: 'UNAUTHORIZED' }),
+      JSON.stringify({
+        error: 'Authentication required to use AI Voice parsing.',
+        code: 'UNAUTHORIZED',
+      }),
       { status: 401, headers }
     );
   }
@@ -123,7 +95,6 @@ export async function POST(req: Request) {
       );
     }
 
-    // 2. Enforce & reserve NeonDB server-side quota atomically
     const sql = getNeonSql();
     const todayUtc = getUtcDateIso();
 
@@ -159,7 +130,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // Atomic conditional increment BEFORE upstream LLM call to prevent concurrent abuse
+    // Reserve exactly 1 quota credit before calling Gemini (covers both first pass & optional retry)
     let reservedRows: UserVoiceQuotaRecord[] = [];
     if (userRow.is_pro) {
       reservedRows = (await sql`
@@ -197,7 +168,13 @@ export async function POST(req: Request) {
       );
     }
 
-    const rollbackReservation = async () => {
+    const compactInput = buildCompactVoiceContext(body);
+    const result = await parseWithGeminiGuardrail({
+      apiKey: geminiApiKey,
+      input: compactInput,
+    });
+
+    if (!result.ok || !result.data) {
       try {
         if (userRow.is_pro) {
           await sql`
@@ -215,92 +192,20 @@ export async function POST(req: Request) {
       } catch {
         // Best-effort rollback
       }
-    };
-
-    const categories = Array.isArray(body.categories) ? body.categories : [];
-    const accounts = Array.isArray(body.accounts) ? body.accounts : [];
-    const defaultCurrency = body.default_currency ?? 'USD';
-    const currentDate = body.current_date ?? todayUtc;
-
-    const categoryList = categories.map((c) => `${c.name} (${c.kind})`).join(', ');
-    const accountList = accounts.map((a) => `${a.name} [${a.type}, ${a.currency}]`).join(', ');
-
-    const systemPrompt = `You are LiteSpend's strict double-entry financial voice parser.
-Given an audio recording or transcript of 1 to 15+ personal finance items, split the speech into an array of individual structured transactions.
-
-CONTEXT:
-- User local date (today): ${currentDate}
-- Default currency: ${defaultCurrency}
-- User's existing categories: ${categoryList || 'Dining, Coffee & Drinks, Groceries, Transport, Shopping, Bills & Utilities, Other, Salary'}
-- User's existing accounts: ${accountList || 'Cash Wallet, Main Bank, E-Wallet, Credit Card'}
-
-RULES:
-1. Segment every distinct item into its own transaction (including "bought X and Y for $2 and $5" -> 2 items).
-2. Types: "expense", "income", "transfer" (between own accounts), "reimbursement" (friend paid user back for shared expense).
-3. Handle filler words and inline self-corrections (e.g. "20, actually make that 25" -> 25).
-4. Resolve relative dates ("yesterday", "last Friday") into YYYY-MM-DD using ${currentDate} as today.
-5. Summarize merchant_or_note cleanly (e.g. "Coffee", "Name Card") without filler phrases.
-6. Match category_name to user's existing categories and account_name to user's accounts (or null if unspoken).`;
-
-    const parts: Array<Record<string, unknown>> = [];
-    if (body.audio_base64) {
-      parts.push({
-        inlineData: {
-          mimeType: body.audio_mime_type ?? 'audio/m4a',
-          data: body.audio_base64,
-        },
-      });
-      parts.push({ text: 'Transcribe and extract all financial transactions as JSON.' });
-    } else {
-      parts.push({ text: `Transcript:\n"""\n${body.transcript}\n"""` });
-    }
-
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-        geminiApiKey
-      )}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json',
-            responseSchema: RESPONSE_SCHEMA,
-          },
-        }),
-      }
-    );
-
-    if (!res.ok) {
-      await rollbackReservation();
-      const errDetail = await res.text();
       return new Response(
-        JSON.stringify({ error: 'Gemini AI parsing error.', details: errDetail }),
+        JSON.stringify({ error: 'Gemini AI parsing error.', details: result.errorText }),
         { status: 502, headers }
       );
     }
 
-    const json = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
-      await rollbackReservation();
-      return new Response(JSON.stringify({ error: 'Empty Gemini response.' }), {
-        status: 502,
-        headers,
-      });
-    }
-
-    const parsed = JSON.parse(rawText) as Record<string, unknown>;
     const afterQuota = evaluateVoiceQuota(reservedRows[0], todayUtc);
-
     return new Response(
       JSON.stringify({
-        ...parsed,
+        ...result.data,
+        meta: {
+          model: result.modelUsed,
+          retried: result.retried,
+        },
         quota: {
           tier: afterQuota.tier,
           used: afterQuota.used,
