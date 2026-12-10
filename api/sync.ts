@@ -38,13 +38,104 @@ export async function GET(req: Request) {
     const since = Number(url.searchParams.get('since') ?? 0) || 0;
     const sql = getNeonSql();
 
-    const [ledgers, accounts, transactions, budgets, recurringTemplates] = await Promise.all([
-      sql`SELECT * FROM public.ledgers WHERE user_id = ${claims.userId} AND updated_at > ${since}`,
-      sql`SELECT * FROM public.accounts WHERE user_id = ${claims.userId} AND updated_at > ${since}`,
-      sql`SELECT * FROM public.transactions WHERE user_id = ${claims.userId} AND updated_at > ${since}`,
-      sql`SELECT * FROM public.budgets WHERE user_id = ${claims.userId} AND updated_at > ${since}`,
-      sql`SELECT * FROM public.recurring_templates WHERE user_id = ${claims.userId} AND updated_at > ${since}`,
-    ]);
+    const [ledgerRows, accountRows, transactionRows, budgetRows, recurringRows] = await Promise.all([
+      sql`SELECT * FROM public.ledgers WHERE user_id = ${claims.userId} AND updated_at > ${since} ORDER BY created_at ASC`,
+      sql`SELECT * FROM public.accounts WHERE user_id = ${claims.userId} AND updated_at > ${since} ORDER BY created_at ASC`,
+      sql`SELECT * FROM public.transactions WHERE user_id = ${claims.userId} AND updated_at > ${since} ORDER BY date_iso DESC, created_at DESC`,
+      sql`SELECT * FROM public.budgets WHERE user_id = ${claims.userId} AND updated_at > ${since} ORDER BY created_at ASC`,
+      sql`SELECT * FROM public.recurring_templates WHERE user_id = ${claims.userId} AND updated_at > ${since} ORDER BY created_at ASC`,
+    ]) as [
+      Array<Record<string, unknown>>,
+      Array<Record<string, unknown>>,
+      Array<Record<string, unknown>>,
+      Array<Record<string, unknown>>,
+      Array<Record<string, unknown>>,
+    ];
+
+    const ledgers = ledgerRows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      currency: String(r.currency ?? 'USD'),
+      icon: String(r.icon ?? 'book-open'),
+      isDefault: Boolean(r.is_default),
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+      deletedAt: r.deleted_at != null ? Number(r.deleted_at) : null,
+    }));
+
+    const accounts = accountRows.map((r) => ({
+      id: String(r.id),
+      ledgerId: String(r.ledger_id),
+      name: String(r.name),
+      type: String(r.type),
+      currency: String(r.currency ?? 'USD'),
+      balanceMinor: Number(r.balance_minor ?? 0),
+      statementDay: r.statement_day != null ? Number(r.statement_day) : null,
+      dueDay: r.due_day != null ? Number(r.due_day) : null,
+      creditLimitMinor: r.credit_limit_minor != null ? Number(r.credit_limit_minor) : null,
+      isPrimary: Boolean(r.is_primary),
+      icon: String(r.icon ?? 'wallet'),
+      color: String(r.color ?? '#3B82F6'),
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+      deletedAt: r.deleted_at != null ? Number(r.deleted_at) : null,
+    }));
+
+    const transactions = transactionRows.map((r) => ({
+      id: String(r.id),
+      ledgerId: String(r.ledger_id),
+      type: String(r.type),
+      amountMinor: Number(r.amount_minor ?? 0),
+      currency: String(r.currency ?? 'USD'),
+      accountId: String(r.account_id),
+      toAccountId: r.to_account_id != null ? String(r.to_account_id) : null,
+      toAmountMinor: r.to_amount_minor != null ? Number(r.to_amount_minor) : null,
+      exchangeRate: Number(r.exchange_rate ?? 1),
+      feeMinor: Number(r.fee_minor ?? 0),
+      categoryId: r.category_id != null ? String(r.category_id) : null,
+      note: String(r.note ?? ''),
+      tags: Array.isArray(r.tags_json) ? r.tags_json.map(String) : [],
+      dateIso: String(r.date_iso),
+      status: String(r.status ?? 'posted'),
+      batchId: r.batch_id != null ? String(r.batch_id) : null,
+      recurringTemplateId: r.recurring_template_id != null ? String(r.recurring_template_id) : null,
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+      deletedAt: r.deleted_at != null ? Number(r.deleted_at) : null,
+    }));
+
+    const budgets = budgetRows.map((r) => ({
+      id: String(r.id),
+      ledgerId: String(r.ledger_id),
+      categoryId: String(r.category_id),
+      period: String(r.period),
+      limitMinor: Number(r.limit_minor ?? 0),
+      carryoverEnabled: Boolean(r.carryover_enabled),
+      carryoverCapMinor: r.carryover_cap_minor != null ? Number(r.carryover_cap_minor) : null,
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+      deletedAt: r.deleted_at != null ? Number(r.deleted_at) : null,
+    }));
+
+    const recurringTemplates = recurringRows.map((r) => ({
+      id: String(r.id),
+      ledgerId: String(r.ledger_id),
+      type: String(r.type),
+      amountMinor: Number(r.amount_minor ?? 0),
+      currency: String(r.currency ?? 'USD'),
+      accountId: String(r.account_id),
+      toAccountId: r.to_account_id != null ? String(r.to_account_id) : null,
+      categoryId: r.category_id != null ? String(r.category_id) : null,
+      note: String(r.note ?? ''),
+      tags: Array.isArray(r.tags_json) ? r.tags_json.map(String) : [],
+      frequency: String(r.frequency),
+      nextDueDateIso: String(r.next_due_date_iso),
+      autoPost: Boolean(r.auto_post),
+      isActive: Boolean(r.is_active),
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+      deletedAt: r.deleted_at != null ? Number(r.deleted_at) : null,
+    }));
 
     return new Response(
       JSON.stringify({

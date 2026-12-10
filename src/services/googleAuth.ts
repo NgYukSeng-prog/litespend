@@ -235,6 +235,34 @@ export async function authenticateWithEmail(params: {
   return session;
 }
 
+export async function refreshAuthSessionFromServer(): Promise<AuthSession | null> {
+  await loadCustomApiUrl();
+  const current = await getStoredAuthSession();
+  if (!current || current.mode !== 'neondb') return current;
+
+  const { apiUrl } = getGoogleOAuthConfig();
+  if (!apiUrl) return current;
+
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/auth/profile`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${current.token}`,
+      },
+    });
+    if (!res.ok) return current;
+    const json = (await res.json()) as { user?: GoogleNeonUser };
+    if (json.user) {
+      const next: AuthSession = { ...current, user: json.user };
+      await saveAuthSession(next);
+      return next;
+    }
+  } catch {
+    // Keep cached session if offline
+  }
+  return current;
+}
+
 /**
  * Update user profile name & animated avatar (syncs to NeonDB if connected).
  */

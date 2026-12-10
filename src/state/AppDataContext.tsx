@@ -66,12 +66,18 @@ import {
   getStoredAuthSession,
   getStoredAvatarId,
   loadCustomApiUrl,
+  refreshAuthSessionFromServer,
   saveStoredAvatarId,
   setCustomApiUrl,
   updateUserProfile,
   type AuthSession,
 } from '../services/googleAuth';
-import { syncWithNeonDb, type NeonSyncResult } from '../sync/neonSyncEngine';
+import {
+  clearLocalUserData,
+  pullAndHydrateFromNeonDb,
+  syncWithNeonDb,
+  type NeonSyncResult,
+} from '../sync/neonSyncEngine';
 import { createId } from '../utils/id';
 
 const STORAGE_KEY_ONBOARDED = '@litespend/onboarded_v1';
@@ -98,6 +104,7 @@ interface AppDataContextValue {
   authSession: AuthSession | null;
   avatarId: AvatarId;
   backendApiUrl: string;
+  lastSyncResult: NeonSyncResult | null;
   undoToast: UndoToastState | null;
   setActiveLedgerId: (ledgerId: string) => void;
   refreshAll: () => Promise<void>;
@@ -166,8 +173,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [avatarId, setAvatarId] = useState<AvatarId>('shiba');
   const [backendApiUrl, setBackendApiUrl] = useState<string>(getGoogleOAuthConfig().apiUrl);
+  const [lastSyncResult, setLastSyncResult] = useState<NeonSyncResult | null>(null);
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
   const useWebFallbackRef = useRef<boolean>(Platform.OS === 'web');
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadForLedger = useCallback(async (ledgerId: string) => {
     if (useWebFallbackRef.current) {
@@ -238,7 +247,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           ]);
 
         if (!mounted) return;
-        const resolvedLedgerId =
+        let resolvedLedgerId =
           savedLedgerId && loadedLedgers.some((l) => l.id === savedLedgerId)
             ? savedLedgerId
             : loadedLedgers[0]?.id ?? 'ledger_personal';
@@ -250,6 +259,27 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         setAvatarId(storedAuth?.user.avatar_id ?? storedAvatar);
         setBackendApiUrl(loadedApiUrl);
         await loadForLedger(resolvedLedgerId);
+
+        if (storedAuth?.mode === 'neondb') {
+          const refreshedSession = await refreshAuthSessionFromServer();
+          if (mounted && refreshedSession) {
+            setAuthSession(refreshedSession);
+            setAvatarId(refreshedSession.user.avatar_id);
+            const nextEnt = await getEntitlementState();
+            if (mounted) setEntitlement(nextEnt);
+          }
+
+          const pullRes = await pullAndHydrateFromNeonDb({ pushLocalIfCloudEmpty: true });
+          if (mounted) {
+            setLastSyncResult(pullRes);
+            if (pullRes.hydratedFromCloud) {
+              setHasCompletedOnboarding(true);
+              const targetLedgerId = pullRes.activeLedgerId ?? resolvedLedgerId;
+              setActiveLedgerIdState(targetLedgerId);
+              await loadForLedger(targetLedgerId);
+            }
+          }
+        }
       } finally {
         if (mounted) setIsReady(true);
       }
@@ -274,7 +304,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   }, [activeLedgerId, loadForLedger]);
 
   const triggerAutoSync = useCallback(() => {
-    void syncWithNeonDb().catch(() => {});
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current);
+    }
+    syncTimerRef.current = setTimeout(() => {
+      void syncWithNeonDb()
+        .then((res) => setLastSyncResult(res))
+        .catch(() => {});
+    }, 400);
   }, []);
 
   const addTransaction = useCallback(
@@ -452,10 +489,20 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       setAuthSession(session);
       setAvatarId(session.user.avatar_id);
       await refreshEntitlement();
-      triggerAutoSync();
+
+      if (session.mode === 'neondb') {
+        const pullRes = await pullAndHydrateFromNeonDb({ pushLocalIfCloudEmpty: true });
+        setLastSyncResult(pullRes);
+        if (pullRes.hydratedFromCloud) {
+          setHasCompletedOnboarding(true);
+        }
+        const targetLedger = pullRes.activeLedgerId ?? activeLedgerId;
+        setActiveLedgerIdState(targetLedger);
+        await loadForLedger(targetLedger);
+      }
       return session;
     },
-    [refreshEntitlement, triggerAutoSync]
+    [refreshEntitlement, activeLedgerId, loadForLedger]
   );
 
   const updateAvatar = useCallback(async (nextAvatar: AvatarId, name?: string) => {
@@ -479,21 +526,59 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       setAuthSession(session);
       setAvatarId(session.user.avatar_id);
       await refreshEntitlement();
-      triggerAutoSync();
+
+      if (session.mode === 'neondb') {
+        const pullRes = await pullAndHydrateFromNeonDb({ pushLocalIfCloudEmpty: true });
+        setLastSyncResult(pullRes);
+        if (pullRes.hydratedFromCloud) {
+          setHasCompletedOnboarding(true);
+        }
+        const targetLedger = pullRes.activeLedgerId ?? activeLedgerId;
+        setActiveLedgerIdState(targetLedger);
+        await loadForLedger(targetLedger);
+      }
       return session;
     },
-    [refreshEntitlement, triggerAutoSync]
+    [refreshEntitlement, activeLedgerId, loadForLedger]
   );
 
   const signOutGoogle = useCallback(async () => {
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current);
+    }
     await clearAuthSession();
+    await clearLocalUserData();
     setAuthSession(null);
+    setLastSyncResult(null);
+    setHasCompletedOnboarding(false);
+    setActiveLedgerIdState('ledger_personal');
+    await loadForLedger('ledger_personal');
     await refreshEntitlement();
-  }, [refreshEntitlement]);
+  }, [refreshEntitlement, loadForLedger]);
 
-  const syncNow = useCallback(async () => {
-    return syncWithNeonDb();
-  }, []);
+  const syncNow = useCallback(async (): Promise<NeonSyncResult> => {
+    const pushRes = await syncWithNeonDb();
+    if (pushRes.status !== 'synced') {
+      setLastSyncResult(pushRes);
+      return pushRes;
+    }
+    const pullRes = await pullAndHydrateFromNeonDb();
+    const targetLedger = pullRes.activeLedgerId ?? activeLedgerId;
+    if (pullRes.hydratedFromCloud) {
+      setActiveLedgerIdState(targetLedger);
+      await loadForLedger(targetLedger);
+    }
+    const finalRes: NeonSyncResult = {
+      ...pullRes,
+      pushedCount: pushRes.pushedCount,
+      message:
+        pullRes.status === 'synced'
+          ? `Synced ${pushRes.pushedCount} pushed · ${pullRes.cloudCount ?? 0} cloud record(s).`
+          : pullRes.message,
+    };
+    setLastSyncResult(finalRes);
+    return finalRes;
+  }, [activeLedgerId, loadForLedger]);
 
   const completeOnboarding = useCallback(
     async (params: {
@@ -630,6 +715,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       authSession,
       avatarId,
       backendApiUrl,
+      lastSyncResult,
       undoToast,
       setActiveLedgerId,
       refreshAll,
@@ -670,6 +756,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       authSession,
       avatarId,
       backendApiUrl,
+      lastSyncResult,
       undoToast,
       setActiveLedgerId,
       refreshAll,

@@ -23,6 +23,7 @@ import {
 import {
   evaluateVoiceQuota,
   FREE_VOICE_TRIAL_LIMIT,
+  isUnlimitedOwnerEmail,
   PRO_VOICE_DAILY_LIMIT,
   type UserVoiceQuotaRecord,
 } from './_lib/voiceQuota';
@@ -115,7 +116,8 @@ export async function POST(req: Request) {
       });
     }
 
-    const quotaCheck = evaluateVoiceQuota(userRow, todayUtc);
+    const ownerPro = isUnlimitedOwnerEmail(claims.email);
+    const quotaCheck = evaluateVoiceQuota(userRow, todayUtc, claims.email);
     if (!quotaCheck.allowed) {
       return new Response(
         JSON.stringify({
@@ -132,9 +134,19 @@ export async function POST(req: Request) {
       );
     }
 
-    // Reserve exactly 1 quota credit before calling Gemini (covers both first pass & optional retry)
-    let reservedRows: UserVoiceQuotaRecord[] = [];
-    if (userRow.is_pro) {
+    // Reserve 1 quota credit for non-owner users before calling Gemini
+    let reservedRows: UserVoiceQuotaRecord[] = [userRow];
+    if (ownerPro) {
+      if (!userRow.is_pro) {
+        await sql`UPDATE public.users SET is_pro = true WHERE id = ${claims.userId}`;
+      }
+      reservedRows = [
+        {
+          ...userRow,
+          is_pro: true,
+        },
+      ];
+    } else if (userRow.is_pro) {
       reservedRows = (await sql`
         UPDATE public.users
         SET
@@ -160,7 +172,7 @@ export async function POST(req: Request) {
     }
 
     if (reservedRows.length === 0) {
-      const refreshed = evaluateVoiceQuota(userRow, todayUtc);
+      const refreshed = evaluateVoiceQuota(userRow, todayUtc, claims.email);
       return new Response(
         JSON.stringify({
           error: refreshed.error ?? 'Voice quota exceeded.',
@@ -177,22 +189,24 @@ export async function POST(req: Request) {
     });
 
     if (!result.ok || !result.data) {
-      try {
-        if (userRow.is_pro) {
-          await sql`
-            UPDATE public.users
-            SET voice_daily_used_count = GREATEST(0, voice_daily_used_count - 1)
-            WHERE id = ${claims.userId} AND voice_daily_date = ${todayUtc}
-          `;
-        } else {
-          await sql`
-            UPDATE public.users
-            SET voice_trial_used_count = GREATEST(0, voice_trial_used_count - 1)
-            WHERE id = ${claims.userId}
-          `;
+      if (!ownerPro) {
+        try {
+          if (userRow.is_pro) {
+            await sql`
+              UPDATE public.users
+              SET voice_daily_used_count = GREATEST(0, voice_daily_used_count - 1)
+              WHERE id = ${claims.userId} AND voice_daily_date = ${todayUtc}
+            `;
+          } else {
+            await sql`
+              UPDATE public.users
+              SET voice_trial_used_count = GREATEST(0, voice_trial_used_count - 1)
+              WHERE id = ${claims.userId}
+            `;
+          }
+        } catch {
+          // Best-effort rollback
         }
-      } catch {
-        // Best-effort rollback
       }
       return new Response(
         JSON.stringify({ error: 'Gemini AI parsing error.', details: result.errorText }),
@@ -200,7 +214,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const afterQuota = evaluateVoiceQuota(reservedRows[0], todayUtc);
+    const afterQuota = evaluateVoiceQuota(reservedRows[0], todayUtc, claims.email);
     return new Response(
       JSON.stringify({
         ...result.data,

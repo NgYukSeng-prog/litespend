@@ -8,6 +8,7 @@
 import crypto from 'node:crypto';
 import { ensureUsersQuotaSchema } from '../_lib/db';
 import { getCorsHeaders, getNeonSql, signSessionToken } from '../_lib/neon';
+import { isUnlimitedOwnerEmail } from '../_lib/voiceQuota';
 
 interface EmailAuthRequest {
   mode: 'login' | 'register';
@@ -75,10 +76,11 @@ export async function POST(req: Request) {
       const name = body.name?.trim() || email.split('@')[0];
       const avatarId = body.avatar_id || 'shiba';
       const pwHash = hashPassword(password);
+      const ownerPro = isUnlimitedOwnerEmail(email);
 
       const rows = (await sql`
         INSERT INTO public.users (id, google_sub, email, name, avatar_url, avatar_id, password_hash, is_pro, voice_trial_used_count, voice_daily_used_count, created_at, last_login_at)
-        VALUES (${id}, NULL, ${email}, ${name}, NULL, ${avatarId}, ${pwHash}, false, 0, 0, ${now}, ${now})
+        VALUES (${id}, NULL, ${email}, ${name}, NULL, ${avatarId}, ${pwHash}, ${ownerPro}, 0, 0, ${now}, ${now})
         RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
       `) as Array<Record<string, unknown>>;
 
@@ -116,7 +118,14 @@ export async function POST(req: Request) {
       });
     }
 
-    await sql`UPDATE public.users SET last_login_at = ${now} WHERE id = ${found.id}`;
+    const ownerPro = isUnlimitedOwnerEmail(found.email);
+    await sql`
+      UPDATE public.users
+      SET
+        last_login_at = ${now},
+        is_pro = CASE WHEN ${ownerPro} THEN true ELSE is_pro END
+      WHERE id = ${found.id}
+    `;
     const token = signSessionToken({ userId: found.id, email: found.email });
 
     return new Response(
@@ -129,7 +138,7 @@ export async function POST(req: Request) {
           name: found.name,
           avatar_url: found.avatar_url,
           avatar_id: found.avatar_id ?? 'shiba',
-          is_pro: Boolean(found.is_pro),
+          is_pro: Boolean(found.is_pro || ownerPro),
           voice_trial_used_count: Number(found.voice_trial_used_count ?? 0),
         },
       }),

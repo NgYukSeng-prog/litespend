@@ -7,6 +7,7 @@
 
 import { ensureUsersQuotaSchema } from '../_lib/db';
 import { getCorsHeaders, getNeonSql, signSessionToken } from '../_lib/neon';
+import { isUnlimitedOwnerEmail } from '../_lib/voiceQuota';
 
 interface GoogleTokenRequest {
   id_token?: string;
@@ -119,13 +120,17 @@ export async function POST(req: Request) {
       voice_trial_used_count: number;
     };
 
+    const ownerPro = isUnlimitedOwnerEmail(profile.email);
+
     if (existingRows.length > 0) {
       const updated = (await sql`
         UPDATE public.users
         SET
           google_sub = COALESCE(google_sub, ${profile.sub}),
+          email = lower(email),
           name = COALESCE(NULLIF(name, ''), ${profile.name}),
           avatar_url = COALESCE(${profile.picture ?? null}, avatar_url),
+          is_pro = CASE WHEN ${ownerPro} THEN true ELSE is_pro END,
           last_login_at = ${now}
         WHERE id = ${existingRows[0].id}
         RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
@@ -135,7 +140,7 @@ export async function POST(req: Request) {
       const userId = `usr_${profile.sub}`;
       const inserted = (await sql`
         INSERT INTO public.users (id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count, voice_daily_used_count, created_at, last_login_at)
-        VALUES (${userId}, ${profile.sub}, ${profile.email}, ${profile.name}, ${profile.picture ?? null}, 'shiba', false, 0, 0, ${now}, ${now})
+        VALUES (${userId}, ${profile.sub}, ${profile.email}, ${profile.name}, ${profile.picture ?? null}, 'shiba', ${ownerPro}, 0, 0, ${now}, ${now})
         RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
       `) as typeof existingRows;
       user = inserted[0];

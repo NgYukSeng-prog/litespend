@@ -7,6 +7,20 @@
 
 export const FREE_VOICE_TRIAL_LIMIT = 5;
 export const PRO_VOICE_DAILY_LIMIT = 50;
+const DEFAULT_PRO_OWNER_EMAILS = ['ngyukseng2004@gmail.com'];
+
+export function isUnlimitedOwnerEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  const raw = process.env.PRO_OWNER_EMAILS?.trim();
+  const allowList = raw
+    ? raw
+        .split(',')
+        .map((e) => e.trim().toLowerCase())
+        .filter(Boolean)
+    : DEFAULT_PRO_OWNER_EMAILS;
+  return allowList.includes(normalized);
+}
 
 export interface UserVoiceQuotaRecord {
   is_pro: boolean;
@@ -28,8 +42,21 @@ export interface QuotaCheckResult {
 
 export function evaluateVoiceQuota(
   record: UserVoiceQuotaRecord,
-  todayDateIso: string
+  todayDateIso: string,
+  email?: string | null
 ): QuotaCheckResult {
+  if (isUnlimitedOwnerEmail(email)) {
+    return {
+      allowed: true,
+      statusCode: 200,
+      code: 'OK',
+      tier: 'pro',
+      used: 0,
+      limit: 999999,
+      remaining: 999999,
+    };
+  }
+
   if (record.is_pro) {
     const usedToday =
       record.voice_daily_date === todayDateIso ? record.voice_daily_used_count : 0;

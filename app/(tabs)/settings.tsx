@@ -22,6 +22,7 @@ import {
   Moon,
   Palette,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -45,12 +46,15 @@ export default function SettingsScreen() {
     authSession,
     avatarId,
     backendApiUrl,
+    lastSyncResult,
     toggleDevPro,
     saveLedger,
     setActiveLedgerId,
     updateAvatar,
     signOutGoogle,
+    syncNow,
   } = useAppData();
+  const [syncing, setSyncing] = useState(false);
   const router = useRouter();
 
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
@@ -216,16 +220,72 @@ export default function SettingsScreen() {
               </Text>
             </Pressable>
           ) : (
-            <Pressable
-              onPress={() => void signOutGoogle()}
-              style={[
-                styles.signOutBtn,
-                { backgroundColor: theme.colors.surfaceMuted, borderRadius: theme.radii.button },
-              ]}
-            >
-              <LogOut size={15} color={theme.colors.danger} />
-              <Text style={{ fontWeight: '700', color: theme.colors.danger }}>Sign Out</Text>
-            </Pressable>
+            <View style={{ gap: 8 }}>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Pressable
+                  onPress={async () => {
+                    if (syncing) return;
+                    setSyncing(true);
+                    try {
+                      await syncNow();
+                    } finally {
+                      setSyncing(false);
+                    }
+                  }}
+                  style={[
+                    styles.signOutBtn,
+                    {
+                      flex: 1,
+                      backgroundColor: theme.colors.surfaceElevated,
+                      borderColor: theme.colors.border,
+                      borderWidth: 1,
+                      borderRadius: theme.radii.button,
+                    },
+                  ]}
+                >
+                  <RefreshCw size={15} color={theme.colors.accent} />
+                  <Text style={{ fontWeight: '700', color: theme.colors.textPrimary }}>
+                    {syncing ? 'Syncing…' : 'Sync Now'}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => void signOutGoogle()}
+                  style={[
+                    styles.signOutBtn,
+                    {
+                      flex: 1,
+                      backgroundColor: theme.colors.surfaceMuted,
+                      borderRadius: theme.radii.button,
+                    },
+                  ]}
+                >
+                  <LogOut size={15} color={theme.colors.danger} />
+                  <Text style={{ fontWeight: '700', color: theme.colors.danger }}>Sign Out</Text>
+                </Pressable>
+              </View>
+
+              {lastSyncResult && (
+                <Text
+                  style={{
+                    fontSize: 11,
+                    fontWeight: '600',
+                    color:
+                      lastSyncResult.status === 'error'
+                        ? theme.colors.danger
+                        : theme.colors.textMuted,
+                  }}
+                >
+                  {lastSyncResult.message}
+                  {lastSyncResult.syncedAt
+                    ? ` · ${new Date(lastSyncResult.syncedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}`
+                    : ''}
+                </Text>
+              )}
+            </View>
           )}
         </View>
 

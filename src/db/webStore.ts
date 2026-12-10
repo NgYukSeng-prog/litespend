@@ -76,6 +76,29 @@ async function writeWebSnapshot(snap: WebDbSnapshot): Promise<void> {
   await AsyncStorage.setItem(WEB_STORE_KEY, JSON.stringify(snap));
 }
 
+export async function replaceWebSnapshot(
+  cloud: Partial<Omit<WebDbSnapshot, 'categories' | 'exchangeRates'>>
+): Promise<WebDbSnapshot> {
+  const current = await readWebSnapshot();
+  const next: WebDbSnapshot = {
+    ledgers: cloud.ledgers ?? current.ledgers,
+    accounts: cloud.accounts ?? [],
+    categories: current.categories,
+    transactions: cloud.transactions ?? [],
+    budgets: cloud.budgets ?? [],
+    recurringTemplates: cloud.recurringTemplates ?? [],
+    exchangeRates: current.exchangeRates,
+  };
+  await writeWebSnapshot(next);
+  return next;
+}
+
+export async function resetWebSnapshot(): Promise<WebDbSnapshot> {
+  const fresh = createInitialSnapshot();
+  await writeWebSnapshot(fresh);
+  return fresh;
+}
+
 export async function webUpsertLedger(ledger: Ledger): Promise<void> {
   const snap = await readWebSnapshot();
   const idx = snap.ledgers.findIndex((l) => l.id === ledger.id);
