@@ -215,4 +215,31 @@ describe('AI Voice-to-Multi-Expense Parser', () => {
     expect(parsed2.transactions[1].amount).toBe(5);
     expect(parsed2.transactions[1].merchant_or_note).toBe('Name Card');
   });
+
+  it('extracts keywords (Coffee, Vegetable, Cake) and never drops middle items in long noisy speech', () => {
+    const parsed = parseTranscriptLocally({
+      transcript:
+        "I have it I'm drinking a coffee for five ringgit and Buy food and beverage the vegetable for 136 ringgit and I also spend It kicked on For over 19 ringgit I mean tech CAKE",
+      categories: [
+        ...CATEGORIES,
+        { id: 'cat_groceries', name: 'Groceries', kind: 'expense', icon: 'shopping-basket', color: '#10B981', sortOrder: 3, createdAt: NOW, updatedAt: NOW, deletedAt: null },
+      ],
+      accounts: ACCOUNTS,
+      defaultCurrency: 'MYR',
+      currentDateIso: '2026-12-10',
+    });
+
+    expect(parsed.transactions).toHaveLength(3);
+    expect(parsed.transactions[0].merchant_or_note).toBe('Coffee');
+    expect(parsed.transactions[0].amount).toBe(5);
+    expect(parsed.transactions[0].category_name).toBe('Coffee & Drinks');
+
+    expect(parsed.transactions[1].merchant_or_note).toBe('Vegetable');
+    expect(parsed.transactions[1].amount).toBe(136);
+    expect(parsed.transactions[1].category_name).toBe('Groceries');
+
+    expect(parsed.transactions[2].merchant_or_note).toBe('Cake');
+    expect(parsed.transactions[2].amount).toBe(19);
+    expect(parsed.transactions[2].category_name).toBe('Dining');
+  });
 });

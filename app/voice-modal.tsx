@@ -25,7 +25,6 @@ import {
   Check,
   Mic,
   Sparkles,
-  Square,
   X,
 } from 'lucide-react-native';
 import { useTheme } from '../src/theme/ThemeContext';
@@ -100,6 +99,8 @@ export default function VoiceModal() {
   });
   const recorderState = useAudioRecorderState(audioRecorder, 150);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestTranscriptRef = useRef<string>('');
   const sttControllerRef = useRef<LiveSttController | null>(null);
   const webRecorderRef = useRef<WebAudioRecorderHandle | null>(null);
 
@@ -123,9 +124,21 @@ export default function VoiceModal() {
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
       sttControllerRef.current?.stop();
     };
   }, []);
+
+  const clearAllTimers = () => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+  };
 
   const beginTimer = () => {
     setElapsedSec(0);
@@ -135,8 +148,19 @@ export default function VoiceModal() {
     }, 1000);
   };
 
+  const resetSilenceAutoSubmit = (capturedText: string) => {
+    latestTranscriptRef.current = capturedText;
+    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+    if (!capturedText.trim()) return;
+    // Automatically submit 2.2s after the user finishes speaking—no Stop button needed!
+    silenceTimerRef.current = setTimeout(() => {
+      void stopAndParse(latestTranscriptRef.current);
+    }, 2200);
+  };
+
   const handleStartRecording = () => {
     setStatusError(null);
+    latestTranscriptRef.current = '';
 
     if (Platform.OS === 'web') {
       let startedSomething = false;
@@ -151,9 +175,12 @@ export default function VoiceModal() {
             onTranscript: (fullText) => {
               setTranscriptInput(fullText);
               setMeterLevel(0.45 + Math.random() * 0.45);
+              resetSilenceAutoSubmit(fullText);
             },
             onError: (errCode) => {
               if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+                clearAllTimers();
+                setIsLiveListening(false);
                 setStatusError(
                   'Microphone / Speech permission blocked in browser. Allow microphone access or type/tap an example below.'
                 );
@@ -161,6 +188,11 @@ export default function VoiceModal() {
             },
             onEnd: () => {
               setIsLiveListening(false);
+              // If speech recognition ended naturally after hearing words, auto-parse cleanly
+              if (latestTranscriptRef.current.trim()) {
+                clearAllTimers();
+                void stopAndParse(latestTranscriptRef.current);
+              }
             },
           });
           if (controller) {
@@ -223,10 +255,7 @@ export default function VoiceModal() {
 
   const stopAndParse = async (overrideText?: string) => {
     setStatusError(null);
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
+    clearAllTimers();
     if (sttControllerRef.current) {
       sttControllerRef.current.stop();
       sttControllerRef.current = null;
@@ -484,7 +513,7 @@ export default function VoiceModal() {
 
             <Text style={[styles.timerText, { color: theme.colors.textPrimary }]}>
               {isLiveListening || recorderState.isRecording
-                ? `Listening… ${formatTimer(elapsedSec)}`
+                ? `Listening… pause 2s when finished (${formatTimer(elapsedSec)})`
                 : freeSttAvailable
                 ? 'Tap Speak and talk naturally'
                 : 'Speak or type your expenses below'}
@@ -535,14 +564,20 @@ export default function VoiceModal() {
                 </>
               ) : (
                 <Pressable
-                  onPress={() => void stopAndParse()}
+                  onPress={() => {
+                    clearAllTimers();
+                    sttControllerRef.current?.stop();
+                    sttControllerRef.current = null;
+                    setIsLiveListening(false);
+                  }}
                   style={[
-                    styles.recordBtn,
-                    { backgroundColor: theme.colors.danger, borderRadius: theme.radii.button },
+                    styles.cancelListeningBtn,
+                    { borderColor: theme.colors.border, borderRadius: theme.radii.button },
                   ]}
                 >
-                  <Square size={16} color="#FFFFFF" fill="#FFFFFF" />
-                  <Text style={styles.primaryBtnText}>Stop & Parse</Text>
+                  <Text style={{ fontWeight: '700', color: theme.colors.textSecondary }}>
+                    Cancel Listening
+                  </Text>
                 </Pressable>
               )}
             </View>
@@ -907,6 +942,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
+    paddingVertical: 14,
+  },
+  cancelListeningBtn: {
+    flex: 1,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingVertical: 14,
   },
   exampleChip: { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10 },

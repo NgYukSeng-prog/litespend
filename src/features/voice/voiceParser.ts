@@ -238,10 +238,10 @@ function detectTransactionType(clause: string): TransactionType {
 }
 
 const CATEGORY_KEYWORDS: Array<{ keywords: RegExp; categoryName: string }> = [
-  { keywords: /\b(coffee|latte|espresso|boba|tea|starbucks|cafe|drink)\b/i, categoryName: 'Coffee & Drinks' },
-  { keywords: /\b(lunch|dinner|breakfast|brunch|meal|restaurant|pizza|burger|sushi|dining|food)\b/i, categoryName: 'Dining' },
-  { keywords: /\b(grocer|supermarket|mart|milk|eggs|veggies|produce)\b/i, categoryName: 'Groceries' },
-  { keywords: /\b(uber|grab|taxi|bus|train|metro|mrt|subway|gas|fuel|parking|toll|transport)\b/i, categoryName: 'Transport' },
+  { keywords: /\b(coffee|latte|espresso|americano|cappuccino|mocha|boba|tea|matcha|starbucks|cafe|drink|juice|smoothie)\b/i, categoryName: 'Coffee & Drinks' },
+  { keywords: /\b(vegetable|vegetables|veggie|veggies|grocer|supermarket|mart|milk|eggs|produce|fruit|fruits|meat|fish|chicken)\b/i, categoryName: 'Groceries' },
+  { keywords: /\b(lunch|dinner|breakfast|brunch|meal|restaurant|pizza|burger|sushi|dining|food\s+and\s+beverage|food|cake|pastry|bakery|bread|dessert|snack|noodles|rice)\b/i, categoryName: 'Dining' },
+  { keywords: /\b(uber|grab|taxi|bus|train|metro|mrt|subway|gas|fuel|petrol|parking|toll|transport)\b/i, categoryName: 'Transport' },
   { keywords: /\b(electric|water|internet|wifi|phone\s+bill|utility|utilities|bill)\b/i, categoryName: 'Bills & Utilities' },
   { keywords: /\b(rent|mortgage|condo|apartment)\b/i, categoryName: 'Housing & Rent' },
   { keywords: /\b(movie|cinema|concert|game|netflix|spotify|entertainment)\b/i, categoryName: 'Entertainment' },
@@ -322,7 +322,56 @@ function matchAccountsInClause(
   return { accountName: matched?.name ?? null, toAccountName: null };
 }
 
+const ITEM_KEYWORD_LABELS: Array<{ pattern: RegExp; label: string }> = [
+  { pattern: /\bcoffee\b/i, label: 'Coffee' },
+  { pattern: /\blatte\b/i, label: 'Latte' },
+  { pattern: /\bespresso\b/i, label: 'Espresso' },
+  { pattern: /\bcappuccino\b/i, label: 'Cappuccino' },
+  { pattern: /\bboba\b/i, label: 'Boba Tea' },
+  { pattern: /\bmatcha\b/i, label: 'Matcha' },
+  { pattern: /\btea\b/i, label: 'Tea' },
+  { pattern: /\bvegetables?\b/i, label: 'Vegetable' },
+  { pattern: /\bveggies?\b/i, label: 'Veggies' },
+  { pattern: /\bcake\b/i, label: 'Cake' },
+  { pattern: /\bpastry\b/i, label: 'Pastry' },
+  { pattern: /\bbread\b/i, label: 'Bread' },
+  { pattern: /\bfruits?\b/i, label: 'Fruit' },
+  { pattern: /\bname\s*cards?\b/i, label: 'Name Card' },
+  { pattern: /\bbusiness\s*cards?\b/i, label: 'Business Card' },
+  { pattern: /\blunch\b/i, label: 'Lunch' },
+  { pattern: /\bdinner\b/i, label: 'Dinner' },
+  { pattern: /\bbreakfast\b/i, label: 'Breakfast' },
+  { pattern: /\bbrunch\b/i, label: 'Brunch' },
+  { pattern: /\bnoodles\b/i, label: 'Noodles' },
+  { pattern: /\bpizza\b/i, label: 'Pizza' },
+  { pattern: /\bburger\b/i, label: 'Burger' },
+  { pattern: /\bsushi\b/i, label: 'Sushi' },
+  { pattern: /\bgroceries?\b/i, label: 'Groceries' },
+  { pattern: /\bmilk\b/i, label: 'Milk' },
+  { pattern: /\beggs\b/i, label: 'Eggs' },
+  { pattern: /\bgrab\b/i, label: 'Grab Ride' },
+  { pattern: /\buber\b/i, label: 'Uber Ride' },
+  { pattern: /\btaxi\b/i, label: 'Taxi' },
+  { pattern: /\bparking\b/i, label: 'Parking' },
+  { pattern: /\bpetrol\b|\bfuel\b|\bgas\b/i, label: 'Fuel' },
+  { pattern: /\btransport\b/i, label: 'Transport' },
+  { pattern: /\bsalary\b/i, label: 'Salary' },
+  { pattern: /\brent\b/i, label: 'Rent' },
+  { pattern: /\bmedicine\b|\bpharmacy\b/i, label: 'Medicine' },
+  { pattern: /\bmovie\b|\bcinema\b/i, label: 'Movie' },
+  { pattern: /\bbook\b/i, label: 'Book' },
+  { pattern: /\bclothes\b|\bshirt\b/i, label: 'Clothes' },
+  { pattern: /\bshoes\b/i, label: 'Shoes' },
+];
+
 function cleanMerchantNote(clause: string): string {
+  // 1. Prefer an exact recognizable item/merchant keyword when present in noisy speech
+  for (const entry of ITEM_KEYWORD_LABELS) {
+    if (entry.pattern.test(clause)) {
+      return entry.label;
+    }
+  }
+
   let cleaned = normalizeSpokenNumbers(clause)
     .replace(
       /^(?:first|second|third|fourth|fifth|next|then|also|and\s+then|and|lastly|finally)[,:\s]+/i,
@@ -331,10 +380,10 @@ function cleanMerchantNote(clause: string): string {
     .replace(/\b(?:um+|uh+|like)\b,?\s*/gi, '')
     // Strip boilerplate intro verbs & buying phrases
     .replace(
-      /\b(?:i\s+have\s+|i\s+)?(?:spent|paid|bought|purchased|got|cost\s+me)\b/gi,
+      /\b(?:i\s+have\s+it|i\s+have\s+|i'm\s+|i\s+am\s+|i\s+)?(?:also\s+)?(?:spent|spend|spending|paid|pay|paying|bought|buy|buying|purchased|purchase|drinking|drink|eating|eat|ordered|order|got|cost\s+me)\b/gi,
       ''
     )
-    .replace(/\b(?:in\s+buying|for\s+buying|to\s+buy|on\s+buying)\b/gi, '')
+    .replace(/\b(?:in\s+buying|for\s+buying|to\s+buy|on\s+buying|i\s+mean)\b/gi, '')
     // Strip payment-method suffix like "using my e-wallet" / "with my credit card" / "by cash"
     .replace(
       /\b(?:using|with|via|by|on)\s+(?:my\s+)?(?:e-?wallet|credit\s*card|debit\s*card|card|cash|bank|grabpay|tng|apple\s*pay)\b/gi,
@@ -347,8 +396,8 @@ function cleanMerchantNote(clause: string): string {
     .replace(/\b\d+(?:\.\d{1,2})?\s*(?:dollars?|bucks?|ringgit|rm|sgd|usd|eur|gbp|yen|cents?)\b/gi, '')
     .replace(/\b\d+(?:\.\d{1,2})?\b/g, '')
     // Strip dangling prepositions left behind
-    .replace(/^\s*(?:on|for|at|in|to|of|with|from|and)\b\s*/gi, '')
-    .replace(/\s*\b(?:on|for|at|in|to|with|and)\s*$/gi, '')
+    .replace(/^\s*(?:on|for|at|in|to|of|with|from|and|the|a|an|it|over)\b\s*/gi, '')
+    .replace(/\s*\b(?:on|for|at|in|to|with|and|the|a|an|it|over)\s*$/gi, '')
     .replace(/#\w+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -369,6 +418,7 @@ function cleanMerchantNote(clause: string): string {
 /**
  * Split a normalized transcript into individual item clauses, including:
  * - "I spent 2 dollars in buying coffee and 5 dollar in buying name card"
+ * - "I'm drinking a coffee for 5 ringgit and Buy food and beverage the vegetable for 136 ringgit and I also spend for 19 ringgit cake"
  * - "Purchased coffee and name card with separate $2 and $5"
  */
 function splitTranscriptIntoClauses(transcript: string): string[] {
@@ -389,12 +439,45 @@ function splitTranscriptIntoClauses(transcript: string): string[] {
     }
   }
 
-  return normalized
+  const initialClauses = normalized
     .split(
-      /(?:(?<!\d)[.!?]+(?:\s+|$)|;+|\s+(?=(?:first|second|third|fourth|fifth|next|then|also|and\s+then|after\s+that|lastly|finally)\b)|,\s+(?=(?:i\s+)?(?:spent|paid|bought|purchased|got|earned|transferred|received|(?:[$€£¥]|rm|s\$)?\s*\d))|\s+and\s+(?=(?:(?:i\s+)?(?:have\s+)?(?:spent|paid|bought|purchased|got|earned|transferred|received)|(?:[$€£¥]|rm|s\$)?\s*\d+(?:\.\d{1,2})?\b)))/i
+      /(?:(?<!\d)[.!?]+(?:\s+|$)|;+|\s+(?=(?:first|second|third|fourth|fifth|next|then|also|and\s+then|after\s+that|lastly|finally)\b)|,\s+(?=(?:i\s+)?(?:spent|spend|paid|pay|bought|buy|purchased|got|earned|transferred|received|(?:[$€£¥]|rm|s\$)?\s*\d))|\s+and\s+(?=(?:(?:i\s+)?(?:have\s+)?(?:also\s+)?(?:spent|spend|paid|pay|bought|buy|purchased|got|earned|transferred|received|drinking|eating|ordered)|(?:[$€£¥]|rm|s\$)?\s*\d+(?:\.\d{1,2})?\b)))/i
     )
     .map((c) => c.trim())
     .filter((c) => c.length > 1);
+
+  // Guardrail pass: if any clause STILL has multiple distinct amounts (not a self-correction like "25 instead of 20"),
+  // split cleanly after the first monetary currency expression so zero spoken items are ever dropped.
+  const finalClauses: string[] = [];
+  const moneyExprRegex = /(?:(?:[$€£¥]|rm|s\$)\s*\d+(?:\.\d{1,2})?|\b\d+(?:\.\d{1,2})?\s*(?:dollars?|bucks?|ringgit|rm|sgd|usd|eur|gbp|yen|cents?)\b)/gi;
+
+  for (const clause of initialClauses) {
+    const isSelfCorrection =
+      /\b(?:actually|instead\s+of|i\s+mean|sorry|wait)\b/i.test(clause);
+    if (isSelfCorrection) {
+      finalClauses.push(clause);
+      continue;
+    }
+
+    const matches = Array.from(clause.matchAll(moneyExprRegex));
+    if (matches.length <= 1) {
+      finalClauses.push(clause);
+      continue;
+    }
+
+    let startIdx = 0;
+    for (let i = 0; i < matches.length - 1; i++) {
+      const m = matches[i];
+      const endPos = (m.index ?? 0) + m[0].length;
+      const chunk = clause.slice(startIdx, endPos).trim();
+      if (chunk.length > 1) finalClauses.push(chunk);
+      startIdx = endPos;
+    }
+    const tail = clause.slice(startIdx).trim();
+    if (tail.length > 1) finalClauses.push(tail);
+  }
+
+  return finalClauses;
 }
 
 /**
