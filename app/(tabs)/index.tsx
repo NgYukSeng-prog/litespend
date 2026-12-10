@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -32,10 +32,10 @@ import { addDaysIso } from '../../src/domain/accounting/creditCardCycle';
 import { getTodayIso } from '../../src/utils/id';
 import { confirmAction } from '../../src/utils/notify';
 import { CategoryIcon } from '../../src/components/CategoryIcon';
-import { AnimatedAvatar } from '../../src/components/AnimatedAvatar';
 import { BrandLogo } from '../../src/components/BrandLogo';
 import { FadeInView } from '../../src/components/FadeInView';
 import { HomeStatRing } from '../../src/components/HomeStatRing';
+import { TopNavMenu } from '../../src/components/TopNavMenu';
 
 export default function HomeScreen() {
   const { theme } = useTheme();
@@ -58,6 +58,8 @@ export default function HomeScreen() {
 
   const [upcomingExpanded, setUpcomingExpanded] = useState(false);
   const [ledgerPickerOpen, setLedgerPickerOpen] = useState(false);
+  const [activityPage, setActivityPage] = useState(1);
+  const PAGE_SIZE = 5;
 
   const todayIso = getTodayIso();
   const yesterdayIso = addDaysIso(todayIso, -1);
@@ -97,8 +99,23 @@ export default function HomeScreen() {
   );
 
   const postedTransactions = useMemo(
-    () => transactions.filter((tx) => tx.status === 'posted').slice(0, 25),
+    () =>
+      transactions
+        .filter((tx) => tx.status === 'posted')
+        .sort((a, b) => (a.dateIso !== b.dateIso ? b.dateIso.localeCompare(a.dateIso) : b.createdAt - a.createdAt)),
     [transactions]
+  );
+
+  const totalPages = Math.max(1, Math.ceil(postedTransactions.length / PAGE_SIZE));
+  useEffect(() => {
+    if (activityPage > totalPages) {
+      setActivityPage(totalPages);
+    }
+  }, [activityPage, totalPages]);
+
+  const pagedTransactions = useMemo(
+    () => postedTransactions.slice((activityPage - 1) * PAGE_SIZE, activityPage * PAGE_SIZE),
+    [postedTransactions, activityPage]
   );
 
   const formatFriendlyDate = (iso: string) => {
@@ -140,22 +157,7 @@ export default function HomeScreen() {
             </View>
           </View>
 
-          <Pressable
-            onPress={() => router.push(authSession ? '/(tabs)/settings' : '/auth-modal')}
-            style={[
-              styles.profilePill,
-              {
-                backgroundColor: theme.colors.surface,
-                borderColor: theme.colors.border,
-                borderRadius: theme.radii.pill,
-              },
-            ]}
-          >
-            <AnimatedAvatar avatarId={authSession?.user.avatar_id ?? avatarId} size={28} />
-            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}>
-              {authSession ? authSession.user.name.split(' ')[0] : 'Sign in'}
-            </Text>
-          </Pressable>
+          <TopNavMenu activeRoute="home" />
         </View>
 
         {ledgerPickerOpen && ledgers.length > 1 && (
@@ -387,6 +389,41 @@ export default function HomeScreen() {
           )}
         </View>
 
+        {postedTransactions.length > 0 && totalPages > 1 && (
+          <View
+            style={[
+              styles.paginationBar,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+                borderRadius: theme.radii.card,
+              },
+            ]}
+          >
+            <Pressable
+              disabled={activityPage <= 1}
+              onPress={() => setActivityPage((p) => Math.max(1, p - 1))}
+              style={[styles.pageBtn, activityPage <= 1 && { opacity: 0.4 }]}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}>
+                ‹ Prev
+              </Text>
+            </Pressable>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textMuted }}>
+              Page {activityPage} of {totalPages}
+            </Text>
+            <Pressable
+              disabled={activityPage >= totalPages}
+              onPress={() => setActivityPage((p) => Math.min(totalPages, p + 1))}
+              style={[styles.pageBtn, activityPage >= totalPages && { opacity: 0.4 }]}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}>
+                Next ›
+              </Text>
+            </Pressable>
+          </View>
+        )}
+
         {postedTransactions.length === 0 ? (
           <View
             style={[
@@ -416,10 +453,8 @@ export default function HomeScreen() {
           </View>
         ) : (
           <View style={{ gap: 10 }}>
-            {postedTransactions.map((tx, txIndex) => {
+            {pagedTransactions.map((tx, txIndex) => {
               const cat = tx.categoryId ? categoryMap.get(tx.categoryId) : null;
-              const acc = accountMap.get(tx.accountId);
-              const destAcc = tx.toAccountId ? accountMap.get(tx.toAccountId) : null;
 
               const badgeColor =
                 tx.type === 'expense'
@@ -474,10 +509,7 @@ export default function HomeScreen() {
                       {tx.note || cat?.name || tx.type}
                     </Text>
                     <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
-                      {tx.type === 'transfer'
-                        ? `${acc?.name ?? 'Wallet'} → ${destAcc?.name ?? 'Wallet'}`
-                        : `${acc?.name ?? 'Wallet'}`}{' '}
-                      · {formatFriendlyDate(tx.dateIso)}
+                      {cat?.name ?? (tx.type === 'transfer' ? 'Transfer' : tx.type === 'reimbursement' ? 'Reimbursement' : 'General')} · {formatFriendlyDate(tx.dateIso)}
                     </Text>
                   </View>
 
@@ -579,5 +611,17 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  paginationBar: {
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  pageBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
 });

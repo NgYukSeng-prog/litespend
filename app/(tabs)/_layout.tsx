@@ -1,16 +1,9 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Tabs, useRouter } from 'expo-router';
-import {
-  BarChart3,
-  Home,
-  Mic,
-  PieChart,
-  Plus,
-  Settings,
-  Wallet,
-} from 'lucide-react-native';
+import { Mic, Plus } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../src/theme/ThemeContext';
 import { UndoToastBanner } from '../../src/components/UndoToastBanner';
 import { PressableScale } from '../../src/components/PressableScale';
@@ -18,6 +11,7 @@ import { PressableScale } from '../../src/components/PressableScale';
 export default function TabsLayout() {
   const { theme } = useTheme();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   const openManualAdd = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -35,73 +29,33 @@ export default function TabsLayout() {
         screenOptions={{
           headerShown: false,
           animation: 'shift',
-          tabBarActiveTintColor: theme.colors.tabBarActive,
-          tabBarInactiveTintColor: theme.colors.tabBarInactive,
-          tabBarStyle: {
-            backgroundColor: theme.colors.tabBarBg,
-            borderTopColor: theme.colors.tabBarBorder,
-            borderTopWidth: 1,
-            height: 68,
-            paddingBottom: 10,
-            paddingTop: 6,
-          },
-          tabBarLabelStyle: {
-            fontSize: 11,
-            fontWeight: '600',
-          },
+          tabBarStyle: { display: 'none' },
         }}
       >
-        <Tabs.Screen
-          name="index"
-          options={{
-            title: 'Home',
-            tabBarIcon: ({ color, size }) => <Home size={size} color={color} />,
-          }}
-        />
-        <Tabs.Screen
-          name="accounts"
-          options={{
-            title: 'Wallets',
-            tabBarIcon: ({ color, size }) => <Wallet size={size} color={color} />,
-          }}
-        />
-        <Tabs.Screen
-          name="analytics"
-          options={{
-            title: 'Spending',
-            tabBarIcon: ({ color, size }) => <BarChart3 size={size} color={color} />,
-          }}
-        />
-        <Tabs.Screen
-          name="budgets"
-          options={{
-            title: 'Limits',
-            tabBarIcon: ({ color, size }) => <PieChart size={size} color={color} />,
-          }}
-        />
-        <Tabs.Screen
-          name="settings"
-          options={{
-            title: 'Settings',
-            tabBarIcon: ({ color, size }) => <Settings size={size} color={color} />,
-          }}
-        />
+        <Tabs.Screen name="index" options={{ title: 'Home' }} />
+        <Tabs.Screen name="accounts" options={{ href: null, title: 'Wallets' }} />
+        <Tabs.Screen name="analytics" options={{ title: 'Summary' }} />
+        <Tabs.Screen name="budgets" options={{ title: 'Limits' }} />
+        <Tabs.Screen name="settings" options={{ title: 'Settings' }} />
       </Tabs>
 
-      {/* Compact Floating Quick Actions */}
-      <View pointerEvents="box-none" style={styles.fabCluster}>
+      {/* Clean Bottom-Right Floating Action Dock */}
+      <View
+        pointerEvents="box-none"
+        style={[styles.fabCluster, { bottom: Math.max(20, insets.bottom + 14) }]}
+      >
         <PressableScale
           onPress={openManualAdd}
           accessibilityLabel="Add manual transaction"
           style={[
             styles.fabSecondary,
             {
-              backgroundColor: theme.colors.surface,
+              backgroundColor: '#FAF6F2',
               borderColor: theme.colors.border,
             },
           ]}
         >
-          <Plus size={20} color={theme.colors.textPrimary} />
+          <Plus size={20} color="#2D3436" />
         </PressableScale>
 
         <PressableScale
@@ -110,12 +64,12 @@ export default function TabsLayout() {
           style={[
             styles.fabVoice,
             {
-              backgroundColor: theme.colors.voiceMicBg,
+              backgroundColor: '#7CC4A8',
             },
           ]}
         >
-          <Mic size={20} color={theme.colors.voiceMicIcon} />
-          <Text style={[styles.fabVoiceLabel, { color: theme.colors.voiceMicIcon }]}>
+          <Mic size={19} color="#FFFFFF" />
+          <Text style={[styles.fabVoiceLabel, { color: '#FFFFFF' }]}>
             Speak
           </Text>
         </PressableScale>

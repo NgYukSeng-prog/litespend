@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ChevronDown, ChevronUp, Filter } from 'lucide-react-native';
+import { ArrowLeftRight, ChevronDown, ChevronUp, Filter, RefreshCcw, Trash2 } from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
 import { useAppData } from '../../src/state/AppDataContext';
 import {
@@ -17,9 +17,12 @@ import {
 } from '../../src/domain/accounting/analyticsEngine';
 import { formatMoney } from '../../src/domain/accounting/money';
 import { getTodayIso } from '../../src/utils/id';
+import { confirmAction } from '../../src/utils/notify';
 import { addDaysIso } from '../../src/domain/accounting/creditCardCycle';
 import { DonutChart } from '../../src/components/charts/DonutChart';
 import { CashFlowBarChart } from '../../src/components/charts/CashFlowBarChart';
+import { CategoryIcon } from '../../src/components/CategoryIcon';
+import { BackToHomeButton, TopNavMenu } from '../../src/components/TopNavMenu';
 
 const RANGE_PRESETS: Array<{ id: AnalyticsRangePreset; label: string }> = [
   { id: 'week', label: 'Week' },
@@ -31,10 +34,14 @@ const RANGE_PRESETS: Array<{ id: AnalyticsRangePreset; label: string }> = [
 
 export default function AnalyticsScreen() {
   const { theme } = useTheme();
-  const { ledgers, activeLedger, accounts, categories, transactions, setActiveLedgerId } =
+  const { ledgers, activeLedger, accounts, categories, transactions, setActiveLedgerId, deleteTransaction } =
     useAppData();
 
   const todayIso = getTodayIso();
+  const yesterdayIso = addDaysIso(todayIso, -1);
+  const [activityPeriod, setActivityPeriod] = useState<'all' | 'month' | '7d'>('all');
+  const [activityCategoryId, setActivityCategoryId] = useState<string | null>(null);
+  const [activityType, setActivityType] = useState<'all' | 'expense' | 'income'>('all');
   const [rangePreset, setRangePreset] = useState<AnalyticsRangePreset>('month');
   const [customStart, setCustomStart] = useState(addDaysIso(todayIso, -30));
   const [customEnd, setCustomEnd] = useState(todayIso);
@@ -95,6 +102,62 @@ export default function AnalyticsScreen() {
 
   const currency = activeLedger?.currency ?? 'USD';
 
+  const categoryMap = useMemo(
+    () => new Map(categories.map((c) => [c.id, c])),
+    [categories]
+  );
+
+  const activeCategoryChips = useMemo(() => {
+    const usedIds = new Set(
+      transactions.filter((t) => t.status === 'posted' && t.categoryId).map((t) => t.categoryId!)
+    );
+    return categories.filter((c) => usedIds.has(c.id));
+  }, [transactions, categories]);
+
+  const groupedActivities = useMemo(() => {
+    const monthPrefix = todayIso.slice(0, 7);
+    const sevenDaysAgo = addDaysIso(todayIso, -6);
+
+    const filtered = transactions
+      .filter((tx) => tx.status === 'posted')
+      .filter((tx) => {
+        if (activityPeriod === 'month') return tx.dateIso.startsWith(monthPrefix);
+        if (activityPeriod === '7d') return tx.dateIso >= sevenDaysAgo;
+        return true;
+      })
+      .filter((tx) => {
+        if (activityCategoryId && tx.categoryId !== activityCategoryId) return false;
+        if (activityType === 'expense') return tx.type === 'expense';
+        if (activityType === 'income') return tx.type === 'income';
+        return true;
+      })
+      .sort((a, b) =>
+        a.dateIso !== b.dateIso ? b.dateIso.localeCompare(a.dateIso) : b.createdAt - a.createdAt
+      );
+
+    const groups = new Map<string, { dateIso: string; items: typeof filtered; netMinor: number }>();
+    for (const tx of filtered) {
+      const existing = groups.get(tx.dateIso) ?? { dateIso: tx.dateIso, items: [], netMinor: 0 };
+      existing.items.push(tx);
+      if (tx.type === 'expense') existing.netMinor -= tx.amountMinor;
+      else if (tx.type === 'income' || tx.type === 'reimbursement') existing.netMinor += tx.amountMinor;
+      groups.set(tx.dateIso, existing);
+    }
+    return Array.from(groups.values());
+  }, [transactions, todayIso, activityPeriod, activityCategoryId, activityType]);
+
+  const formatDateHeader = (iso: string) => {
+    if (iso === todayIso) return 'Today';
+    if (iso === yesterdayIso) return 'Yesterday';
+    const parsed = new Date(`${iso}T00:00:00`);
+    if (Number.isNaN(parsed.getTime())) return iso;
+    return parsed.toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  };
+
   const toggleTag = (tag: string) => {
     setSelectedTags((prev) =>
       prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
@@ -104,8 +167,12 @@ export default function AnalyticsScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <View style={styles.topNavRow}>
+          <BackToHomeButton />
+          <TopNavMenu activeRoute="analytics" />
+        </View>
         <View>
-          <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Spending</Text>
+          <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Summary & Trends</Text>
           <Text style={{ fontSize: 13, color: theme.colors.textMuted }}>
             {report.startDateIso} → {report.endDateIso} · {report.filteredTransactions.length} records
           </Text>
@@ -450,6 +517,253 @@ export default function AnalyticsScreen() {
           </Text>
           <CashFlowBarChart buckets={report.cashFlowTrend} />
         </View>
+
+        {/* Full Filterable Activity Ledger */}
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}
+        >
+          <View style={styles.topNavRow}>
+            <Text style={[styles.sectionTitle, { color: theme.colors.textPrimary }]}>
+              All Activities
+            </Text>
+            <Text style={{ fontSize: 12, fontWeight: '600', color: theme.colors.textMuted }}>
+              {groupedActivities.reduce((sum, g) => sum + g.items.length, 0)} items
+            </Text>
+          </View>
+
+          {/* Period + Type Row */}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {(
+              [
+                { id: 'all', label: 'All Time' },
+                { id: 'month', label: 'This Month' },
+                { id: '7d', label: 'Last 7 Days' },
+              ] as const
+            ).map((p) => {
+              const active = activityPeriod === p.id;
+              return (
+                <Pressable
+                  key={p.id}
+                  onPress={() => setActivityPeriod(p.id)}
+                  style={[
+                    styles.miniChip,
+                    {
+                      backgroundColor: active ? '#7CC4A8' : theme.colors.surfaceMuted,
+                      borderColor: active ? '#7CC4A8' : theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '700',
+                      color: active ? '#FFFFFF' : theme.colors.textPrimary,
+                    }}
+                  >
+                    {p.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'expense', label: 'Expense' },
+                { id: 'income', label: 'Income' },
+              ] as const
+            ).map((t) => {
+              const active = activityType === t.id;
+              return (
+                <Pressable
+                  key={t.id}
+                  onPress={() => setActivityType(t.id)}
+                  style={[
+                    styles.miniChip,
+                    {
+                      backgroundColor: active ? '#F4977E' : theme.colors.surfaceMuted,
+                      borderColor: active ? '#F4977E' : theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '700',
+                      color: active ? '#FFFFFF' : theme.colors.textPrimary,
+                    }}
+                  >
+                    {t.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* Category Filter Pills */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+            <Pressable
+              onPress={() => setActivityCategoryId(null)}
+              style={[
+                styles.miniChip,
+                {
+                  backgroundColor: !activityCategoryId ? theme.colors.accent : theme.colors.surfaceMuted,
+                  borderColor: !activityCategoryId ? theme.colors.accent : theme.colors.border,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  fontSize: 11,
+                  fontWeight: '700',
+                  color: !activityCategoryId ? theme.colors.accentText : theme.colors.textPrimary,
+                }}
+              >
+                All Categories
+              </Text>
+            </Pressable>
+            {activeCategoryChips.map((cat) => {
+              const active = activityCategoryId === cat.id;
+              return (
+                <Pressable
+                  key={cat.id}
+                  onPress={() => setActivityCategoryId((prev) => (prev === cat.id ? null : cat.id))}
+                  style={[
+                    styles.miniChip,
+                    {
+                      backgroundColor: active ? theme.colors.accent : theme.colors.surfaceMuted,
+                      borderColor: active ? theme.colors.accent : theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '700',
+                      color: active ? theme.colors.accentText : theme.colors.textPrimary,
+                    }}
+                  >
+                    {cat.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {groupedActivities.length === 0 ? (
+            <Text style={{ fontSize: 13, color: theme.colors.textMuted, paddingVertical: 14 }}>
+              No activities match the selected filters.
+            </Text>
+          ) : (
+            <View style={{ gap: 14 }}>
+              {groupedActivities.map((group) => (
+                <View key={group.dateIso} style={{ gap: 8 }}>
+                  <View style={styles.dateHeaderRow}>
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: theme.colors.textSecondary }}>
+                      {formatDateHeader(group.dateIso)}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: group.netMinor >= 0 ? theme.colors.income : theme.colors.expense,
+                      }}
+                    >
+                      {formatMoney(group.netMinor, currency, { showSign: true })}
+                    </Text>
+                  </View>
+
+                  {group.items.map((tx) => {
+                    const cat = tx.categoryId ? categoryMap.get(tx.categoryId) : null;
+                    const badgeColor =
+                      tx.type === 'expense'
+                        ? theme.colors.expense
+                        : tx.type === 'income'
+                        ? theme.colors.income
+                        : tx.type === 'transfer'
+                        ? theme.colors.transfer
+                        : theme.colors.reimbursement;
+                    const signedMinor = tx.type === 'expense' ? -tx.amountMinor : tx.amountMinor;
+
+                    return (
+                      <View
+                        key={tx.id}
+                        style={[
+                          styles.activityRow,
+                          {
+                            backgroundColor: theme.colors.surfaceElevated,
+                            borderColor: theme.colors.border,
+                            borderRadius: 12,
+                          },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.activityIcon,
+                            { backgroundColor: `${cat?.color ?? badgeColor}22` },
+                          ]}
+                        >
+                          {tx.type === 'transfer' ? (
+                            <ArrowLeftRight size={16} color={theme.colors.transfer} />
+                          ) : tx.type === 'reimbursement' ? (
+                            <RefreshCcw size={16} color={theme.colors.reimbursement} />
+                          ) : (
+                            <CategoryIcon
+                              name={cat?.icon ?? 'tag'}
+                              size={16}
+                              color={cat?.color ?? badgeColor}
+                            />
+                          )}
+                        </View>
+
+                        <View style={{ flex: 1, gap: 1 }}>
+                          <Text
+                            numberOfLines={1}
+                            style={{ fontSize: 14, fontWeight: '700', color: theme.colors.textPrimary }}
+                          >
+                            {tx.note || cat?.name || tx.type}
+                          </Text>
+                          <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
+                            {cat?.name ?? (tx.type === 'transfer' ? 'Transfer' : 'General')} · {formatDateHeader(tx.dateIso)}
+                          </Text>
+                        </View>
+
+                        <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                          <Text style={{ fontSize: 14, fontWeight: '800', color: badgeColor }}>
+                            {tx.type === 'transfer'
+                              ? formatMoney(tx.amountMinor, tx.currency)
+                              : formatMoney(signedMinor, tx.currency, { showSign: true })}
+                          </Text>
+                          <Pressable
+                            hitSlop={8}
+                            onPress={() =>
+                              confirmAction(
+                                'Delete Record',
+                                `Remove "${tx.note || cat?.name || tx.type}" and update your balance?`,
+                                () => {
+                                  void deleteTransaction(tx.id);
+                                }
+                              )
+                            }
+                          >
+                            <Trash2 size={13} color={theme.colors.textMuted} />
+                          </Pressable>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -466,4 +780,29 @@ const styles = StyleSheet.create({
   kpiRow: { flexDirection: 'row', gap: 8 },
   kpiCard: { flex: 1, borderWidth: 1, padding: 12, gap: 4 },
   sectionTitle: { fontSize: 15, fontWeight: '800' },
+  topNavRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  dateHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 2,
+  },
+  activityRow: {
+    borderWidth: 1,
+    padding: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  activityIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

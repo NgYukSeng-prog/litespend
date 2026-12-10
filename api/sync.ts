@@ -18,6 +18,78 @@ interface SyncPushPayload {
   recurringTemplates?: Array<Record<string, unknown>>;
 }
 
+async function deduplicateUserAccounts(
+  sql: ReturnType<typeof getNeonSql>,
+  uid: string
+): Promise<void> {
+  const rows = (await sql`
+    SELECT id, ledger_id, name, balance_minor, is_primary, created_at
+    FROM public.accounts
+    WHERE user_id = ${uid} AND deleted_at IS NULL
+    ORDER BY is_primary DESC, created_at ASC
+  `) as Array<{
+    id: string;
+    ledger_id: string;
+    name: string;
+    balance_minor: string | number;
+    is_primary: boolean;
+    created_at: string | number;
+  }>;
+
+  const byLedger = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const list = byLedger.get(row.ledger_id) ?? [];
+    list.push(row);
+    byLedger.set(row.ledger_id, list);
+  }
+
+  for (const [ledgerId, list] of byLedger.entries()) {
+    if (list.length <= 1) continue;
+
+    const primary = list.find((a) => a.is_primary) ?? list[0];
+    const duplicateIds = list.filter((a) => a.id !== primary.id).map((a) => a.id);
+    if (duplicateIds.length === 0) continue;
+
+    const totalBalanceMinor = list.reduce(
+      (sum, a) => sum + Number(a.balance_minor ?? 0),
+      0
+    );
+
+    for (const dupId of duplicateIds) {
+      await sql`
+        UPDATE public.transactions
+        SET account_id = ${primary.id}
+        WHERE user_id = ${uid} AND account_id = ${dupId}
+      `;
+      await sql`
+        UPDATE public.transactions
+        SET to_account_id = ${primary.id}
+        WHERE user_id = ${uid} AND to_account_id = ${dupId}
+      `;
+      await sql`
+        UPDATE public.recurring_templates
+        SET account_id = ${primary.id}
+        WHERE user_id = ${uid} AND account_id = ${dupId}
+      `;
+      await sql`
+        UPDATE public.recurring_templates
+        SET to_account_id = ${primary.id}
+        WHERE user_id = ${uid} AND to_account_id = ${dupId}
+      `;
+      await sql`
+        DELETE FROM public.accounts
+        WHERE user_id = ${uid} AND ledger_id = ${ledgerId} AND id = ${dupId}
+      `;
+    }
+
+    await sql`
+      UPDATE public.accounts
+      SET is_primary = true, balance_minor = ${totalBalanceMinor}
+      WHERE user_id = ${uid} AND id = ${primary.id}
+    `;
+  }
+}
+
 export async function OPTIONS(req: Request) {
   return new Response('ok', { headers: getCorsHeaders(req) });
 }
@@ -37,6 +109,7 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const since = Number(url.searchParams.get('since') ?? 0) || 0;
     const sql = getNeonSql();
+    await deduplicateUserAccounts(sql, claims.userId);
 
     const [ledgerRows, accountRows, transactionRows, budgetRows, recurringRows] = await Promise.all([
       sql`SELECT * FROM public.ledgers WHERE user_id = ${claims.userId} AND updated_at > ${since} ORDER BY created_at ASC`,
@@ -320,6 +393,8 @@ export async function POST(req: Request) {
       `;
       pushedCount++;
     }
+
+    await deduplicateUserAccounts(sql, uid);
 
     return new Response(
       JSON.stringify({ ok: true, pushedCount, serverTime: Date.now() }),

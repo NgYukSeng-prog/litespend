@@ -347,49 +347,47 @@ export default function TransactionModal() {
           </View>
         )}
 
-        {/* 5. Wallet / Account Picker */}
-        <View style={{ gap: 8 }}>
-          <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
-            {type === 'transfer'
-              ? 'From Wallet'
-              : type === 'expense'
-              ? 'Paid With'
-              : 'Received In'}
-          </Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 8 }}
-          >
-            {accounts.map((acc) => {
-              const active = acc.id === sourceAccount?.id;
-              return (
-                <Pressable
-                  key={acc.id}
-                  onPress={() => setAccountId(acc.id)}
-                  style={[
-                    styles.selectChip,
-                    {
-                      backgroundColor: active ? theme.colors.accent : theme.colors.surface,
-                      borderColor: active ? theme.colors.accent : theme.colors.border,
-                      borderRadius: theme.radii.pill,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: '700',
-                      color: active ? theme.colors.accentText : theme.colors.textPrimary,
-                    }}
+        {/* 5. Wallet / Account Picker (only shown for transfers; regular records use primary wallet silently) */}
+        {type === 'transfer' && (
+          <View style={{ gap: 8 }}>
+            <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
+              From Wallet
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8 }}
+            >
+              {accounts.map((acc) => {
+                const active = acc.id === sourceAccount?.id;
+                return (
+                  <Pressable
+                    key={acc.id}
+                    onPress={() => setAccountId(acc.id)}
+                    style={[
+                      styles.selectChip,
+                      {
+                        backgroundColor: active ? theme.colors.accent : theme.colors.surface,
+                        borderColor: active ? theme.colors.accent : theme.colors.border,
+                        borderRadius: theme.radii.pill,
+                      },
+                    ]}
                   >
-                    {acc.name}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        fontWeight: '700',
+                        color: active ? theme.colors.accentText : theme.colors.textPrimary,
+                      }}
+                    >
+                      {acc.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
 
         {type === 'transfer' && (
           <View style={{ gap: 8 }}>

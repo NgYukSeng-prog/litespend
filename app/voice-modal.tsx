@@ -808,21 +808,6 @@ export default function VoiceModal() {
                         </Pressable>
                       )}
 
-                      <Pressable
-                        onPress={() => cycleAccount(draft)}
-                        style={[
-                          styles.metaPill,
-                          { backgroundColor: theme.colors.surfaceMuted },
-                        ]}
-                      >
-                        <Text
-                          style={{ fontSize: 11, fontWeight: '700', color: theme.colors.textPrimary }}
-                        >
-                          {draft.accountName}
-                          {draft.isAccountAutoSelected ? ' (Auto)' : ''}
-                        </Text>
-                      </Pressable>
-
                       <TextInput
                         value={draft.dateIso}
                         onChangeText={(val) => updateDraft(draft.draftId, { dateIso: val })}

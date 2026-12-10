@@ -613,26 +613,28 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           (a) => a.deletedAt === null && a.ledgerId === personal.id
         );
         if (existingAccs.length === 0) {
-          for (let i = 0; i < params.starterAccounts.length; i++) {
-            const item = params.starterAccounts[i];
-            await webUpsertAccount({
-              id: createId('acc'),
-              ledgerId: personal.id,
-              name: item.name,
-              type: item.type,
-              currency: params.currency,
-              balanceMinor: item.balanceMinor,
-              statementDay: item.statementDay ?? null,
-              dueDay: item.dueDay ?? null,
-              creditLimitMinor: item.creditLimitMinor ?? null,
-              isPrimary: i === 0,
-              icon: item.icon,
-              color: item.color,
-              createdAt: now + i,
-              updatedAt: now + i,
-              deletedAt: null,
-            });
-          }
+          const totalBalanceMinor = params.starterAccounts.reduce(
+            (sum, s) => sum + (s.balanceMinor ?? 0),
+            0
+          );
+          const first = params.starterAccounts[0];
+          await webUpsertAccount({
+            id: `acc_primary_${personal.id}`,
+            ledgerId: personal.id,
+            name: 'Main Wallet',
+            type: 'cash',
+            currency: params.currency,
+            balanceMinor: totalBalanceMinor,
+            statementDay: null,
+            dueDay: null,
+            creditLimitMinor: null,
+            isPrimary: true,
+            icon: first?.icon ?? 'wallet',
+            color: first?.color ?? '#7CC4A8',
+            createdAt: now,
+            updatedAt: now,
+            deletedAt: null,
+          });
         }
         await AsyncStorage.setItem(STORAGE_KEY_ONBOARDED, 'true');
         await AsyncStorage.setItem(STORAGE_KEY_ACTIVE_LEDGER, personal.id);
@@ -663,26 +665,28 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
       const existingAccs = await listAccounts(db, personal.id);
       if (existingAccs.length === 0) {
-        for (let i = 0; i < params.starterAccounts.length; i++) {
-          const item = params.starterAccounts[i];
-          await upsertAccount(db, {
-            id: createId('acc'),
-            ledgerId: personal.id,
-            name: item.name,
-            type: item.type,
-            currency: params.currency,
-            balanceMinor: item.balanceMinor,
-            statementDay: item.statementDay ?? null,
-            dueDay: item.dueDay ?? null,
-            creditLimitMinor: item.creditLimitMinor ?? null,
-            isPrimary: i === 0,
-            icon: item.icon,
-            color: item.color,
-            createdAt: now + i,
-            updatedAt: now + i,
-            deletedAt: null,
-          });
-        }
+        const totalBalanceMinor = params.starterAccounts.reduce(
+          (sum, s) => sum + (s.balanceMinor ?? 0),
+          0
+        );
+        const first = params.starterAccounts[0];
+        await upsertAccount(db, {
+          id: `acc_primary_${personal.id}`,
+          ledgerId: personal.id,
+          name: 'Main Wallet',
+          type: 'cash',
+          currency: params.currency,
+          balanceMinor: totalBalanceMinor,
+          statementDay: null,
+          dueDay: null,
+          creditLimitMinor: null,
+          isPrimary: true,
+          icon: first?.icon ?? 'wallet',
+          color: first?.color ?? '#7CC4A8',
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        });
       }
 
       await AsyncStorage.setItem(STORAGE_KEY_ONBOARDED, 'true');

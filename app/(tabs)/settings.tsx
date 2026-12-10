@@ -34,6 +34,7 @@ import { createId } from '../../src/utils/id';
 import { notify } from '../../src/utils/notify';
 import { AnimatedAvatar } from '../../src/components/AnimatedAvatar';
 import { AvatarPicker } from '../../src/components/AvatarPicker';
+import { BackToHomeButton, TopNavMenu } from '../../src/components/TopNavMenu';
 import type { AvatarId } from '../../src/types/domain';
 
 export default function SettingsScreen() {
@@ -117,6 +118,10 @@ export default function SettingsScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <BackToHomeButton />
+          <TopNavMenu activeRoute="settings" />
+        </View>
         <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Settings</Text>
 
         {/* 1. Clean Account & Avatar Profile Card (Auto-syncs on Save) */}

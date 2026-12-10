@@ -52,6 +52,68 @@ interface CloudSyncSnapshot {
   recurringTemplates?: RecurringTemplate[];
 }
 
+function deduplicateClientAccounts<
+  T extends {
+    ledgers: Ledger[];
+    accounts: Account[];
+    transactions: Transaction[];
+    budgets: Budget[];
+    recurringTemplates: RecurringTemplate[];
+  }
+>(snap: T): T {
+  const byLedger = new Map<string, Account[]>();
+  for (const acc of snap.accounts) {
+    if (acc.deletedAt !== null) continue;
+    const list = byLedger.get(acc.ledgerId) ?? [];
+    list.push(acc);
+    byLedger.set(acc.ledgerId, list);
+  }
+
+  const remapIds = new Map<string, string>();
+  const keptAccounts: Account[] = [];
+
+  for (const [ledgerId, list] of byLedger.entries()) {
+    if (list.length === 1) {
+      keptAccounts.push({ ...list[0], isPrimary: true });
+      continue;
+    }
+    const sorted = [...list].sort((a, b) => {
+      if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+      return a.createdAt - b.createdAt;
+    });
+    const primary = sorted[0];
+    const totalBalance = sorted.reduce((sum, a) => sum + a.balanceMinor, 0);
+    for (const dup of sorted.slice(1)) {
+      remapIds.set(dup.id, primary.id);
+    }
+    keptAccounts.push({
+      ...primary,
+      ledgerId,
+      isPrimary: true,
+      balanceMinor: totalBalance,
+    });
+  }
+
+  if (remapIds.size === 0) {
+    return { ...snap, accounts: keptAccounts };
+  }
+
+  return {
+    ...snap,
+    accounts: keptAccounts,
+    transactions: snap.transactions.map((t) => ({
+      ...t,
+      accountId: remapIds.get(t.accountId) ?? t.accountId,
+      toAccountId: t.toAccountId ? remapIds.get(t.toAccountId) ?? t.toAccountId : null,
+    })),
+    recurringTemplates: snap.recurringTemplates.map((r) => ({
+      ...r,
+      accountId: remapIds.get(r.accountId) ?? r.accountId,
+      toAccountId: r.toAccountId ? remapIds.get(r.toAccountId) ?? r.toAccountId : null,
+    })),
+  };
+}
+
 function remapGenericDefaultLedger<
   T extends {
     ledgers: Ledger[];
@@ -240,8 +302,10 @@ export async function syncWithNeonDb(): Promise<NeonSyncResult> {
       rawSnap = { ledgers, accounts, transactions, budgets, recurringTemplates };
     }
 
-    const payload = remapGenericDefaultLedger(rawSnap, session.user.id);
-    if (Platform.OS === 'web' && rawSnap.ledgers.some((l) => l.id === 'ledger_personal')) {
+    const payload = deduplicateClientAccounts(
+      remapGenericDefaultLedger(rawSnap, session.user.id)
+    );
+    if (Platform.OS === 'web' && (rawSnap.ledgers.some((l) => l.id === 'ledger_personal') || payload.accounts.length !== rawSnap.accounts.length)) {
       await replaceWebSnapshot(payload);
     }
 
@@ -322,13 +386,13 @@ export async function pullAndHydrateFromNeonDb(options?: {
       throw new Error(json.error ?? `NeonDB pull failed (${res.status}).`);
     }
 
-    const cloud = {
+    const cloud = deduplicateClientAccounts({
       ledgers: json.ledgers ?? [],
       accounts: json.accounts ?? [],
       transactions: json.transactions ?? [],
       budgets: json.budgets ?? [],
       recurringTemplates: json.recurringTemplates ?? [],
-    };
+    });
 
     const cloudCount =
       cloud.ledgers.length +
