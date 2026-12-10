@@ -4,6 +4,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -16,8 +17,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Mic,
-  Plus,
   RefreshCcw,
   Trash2,
 } from 'lucide-react-native';
@@ -36,7 +35,7 @@ import { CategoryIcon } from '../../src/components/CategoryIcon';
 import { AnimatedAvatar } from '../../src/components/AnimatedAvatar';
 import { BrandLogo } from '../../src/components/BrandLogo';
 import { FadeInView } from '../../src/components/FadeInView';
-import { PressableScale } from '../../src/components/PressableScale';
+import { HomeStatRing } from '../../src/components/HomeStatRing';
 
 export default function HomeScreen() {
   const { theme } = useTheme();
@@ -54,6 +53,8 @@ export default function HomeScreen() {
     deleteTransaction,
   } = useAppData();
   const router = useRouter();
+  const { width } = useWindowDimensions();
+  const isWide = width >= 840;
 
   const [upcomingExpanded, setUpcomingExpanded] = useState(false);
   const [ledgerPickerOpen, setLedgerPickerOpen] = useState(false);
@@ -65,10 +66,14 @@ export default function HomeScreen() {
   const netWorth = useMemo(() => computeNetWorthSummary(accounts), [accounts]);
 
   const currentMonthPrefix = todayIso.slice(0, 7);
-  const monthSummary = useMemo(() => {
-    const inMonth = transactions.filter((tx) => tx.dateIso.startsWith(currentMonthPrefix));
-    return summarizeTransactions(inMonth);
-  }, [transactions, currentMonthPrefix]);
+  const monthTransactions = useMemo(
+    () => transactions.filter((tx) => tx.dateIso.startsWith(currentMonthPrefix)),
+    [transactions, currentMonthPrefix]
+  );
+  const monthSummary = useMemo(
+    () => summarizeTransactions(monthTransactions),
+    [monthTransactions]
+  );
 
   const forecast = useMemo(
     () =>
@@ -193,120 +198,86 @@ export default function HomeScreen() {
           </View>
         )}
 
-        {/* Calm, Easy-to-Understand Balance Card */}
+        {/* Responsive Hero Row: Balance Card + Interactive Spending & Cashflow Ring */}
         <FadeInView index={0}>
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: theme.colors.surface,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.card,
-            },
-          ]}
-        >
-          <View style={styles.heroTop}>
-            <View>
-              <Text style={[styles.label, { color: theme.colors.textMuted }]}>
-                Your Balance
-              </Text>
-              <Text style={[styles.heroAmount, { color: theme.colors.textPrimary }]}>
-                {formatMoney(netWorth.netWorthMinor, currency)}
-              </Text>
-            </View>
-            {forecast.upcomingItems.length > 0 && (
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text style={[styles.label, { color: theme.colors.textMuted }]}>
-                  Safe to Spend
-                </Text>
-                <Text style={[styles.subAmount, { color: theme.colors.income }]}>
-                  {formatMoney(forecast.projectedSafeToSpendMinor, currency)}
-                </Text>
+          <View style={[styles.heroRow, isWide && styles.heroRowWide]}>
+            <View
+              style={[
+                styles.card,
+                isWide && { flex: 4 },
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.card,
+                  justifyContent: 'space-between',
+                },
+              ]}
+            >
+              <View style={styles.heroTop}>
+                <View>
+                  <Text style={[styles.label, { color: theme.colors.textMuted }]}>
+                    Your Balance
+                  </Text>
+                  <Text style={[styles.heroAmount, { color: theme.colors.textPrimary }]}>
+                    {formatMoney(netWorth.netWorthMinor, currency)}
+                  </Text>
+                </View>
+                {forecast.upcomingItems.length > 0 && (
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={[styles.label, { color: theme.colors.textMuted }]}>
+                      Safe to Spend
+                    </Text>
+                    <Text style={[styles.subAmount, { color: theme.colors.income }]}>
+                      {formatMoney(forecast.projectedSafeToSpendMinor, currency)}
+                    </Text>
+                  </View>
+                )}
               </View>
-            )}
+
+              <View style={styles.monthMetricsRow}>
+                <View style={[styles.metricPill, { backgroundColor: theme.colors.incomeSoft }]}>
+                  <ArrowDownLeft size={15} color={theme.colors.income} />
+                  <View>
+                    <Text style={[styles.metricLabel, { color: theme.colors.textSecondary }]}>
+                      Money In
+                    </Text>
+                    <Text style={[styles.metricValue, { color: theme.colors.income }]}>
+                      {formatMoney(monthSummary.totalIncomeMinor, currency)}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={[styles.metricPill, { backgroundColor: theme.colors.expenseSoft }]}>
+                  <ArrowUpRight size={15} color={theme.colors.expense} />
+                  <View>
+                    <Text style={[styles.metricLabel, { color: theme.colors.textSecondary }]}>
+                      Money Out
+                    </Text>
+                    <Text style={[styles.metricValue, { color: theme.colors.expense }]}>
+                      {formatMoney(monthSummary.netExpenseMinor, currency)}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              {monthSummary.reimbursementMinor > 0 && (
+                <Text style={{ fontSize: 12, fontWeight: '600', color: theme.colors.reimbursement }}>
+                  Includes {formatMoney(monthSummary.reimbursementMinor, currency)} paid back to you
+                </Text>
+              )}
+            </View>
+
+            <View style={isWide ? { flex: 6 } : undefined}>
+              <HomeStatRing
+                monthTransactions={monthTransactions}
+                categories={categories}
+                currency={currency}
+                moneyInMinor={monthSummary.totalIncomeMinor}
+                moneyOutMinor={monthSummary.netExpenseMinor}
+                balanceMinor={netWorth.netWorthMinor}
+              />
+            </View>
           </View>
-
-          <View style={styles.monthMetricsRow}>
-            <View style={[styles.metricPill, { backgroundColor: theme.colors.incomeSoft }]}>
-              <ArrowDownLeft size={16} color={theme.colors.income} />
-              <View>
-                <Text style={[styles.metricLabel, { color: theme.colors.textSecondary }]}>
-                  Money In
-                </Text>
-                <Text style={[styles.metricValue, { color: theme.colors.income }]}>
-                  {formatMoney(monthSummary.totalIncomeMinor, currency)}
-                </Text>
-              </View>
-            </View>
-
-            <View style={[styles.metricPill, { backgroundColor: theme.colors.expenseSoft }]}>
-              <ArrowUpRight size={16} color={theme.colors.expense} />
-              <View>
-                <Text style={[styles.metricLabel, { color: theme.colors.textSecondary }]}>
-                  Money Out
-                </Text>
-                <Text style={[styles.metricValue, { color: theme.colors.expense }]}>
-                  {formatMoney(monthSummary.netExpenseMinor, currency)}
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          {monthSummary.reimbursementMinor > 0 && (
-            <Text style={{ fontSize: 12, fontWeight: '600', color: theme.colors.reimbursement }}>
-              Includes {formatMoney(monthSummary.reimbursementMinor, currency)} paid back to you
-            </Text>
-          )}
-        </View>
-
-        {/* Clear Everyday Quick-Action Row */}
-        </FadeInView>
-        <FadeInView index={1}>
-        <View style={styles.quickRow}>
-          <PressableScale
-            onPress={() => router.push('/voice-modal')}
-            style={[
-              styles.quickBtn,
-              {
-                backgroundColor: theme.colors.voiceMicBg,
-                borderRadius: theme.radii.card,
-              },
-            ]}
-          >
-            <Mic size={19} color="#FFFFFF" />
-            <View>
-              <Text style={{ fontSize: 14, fontWeight: '800', color: '#FFFFFF' }}>
-                Speak Expense
-              </Text>
-              <Text style={{ fontSize: 11, color: 'rgba(255,255,255,0.82)' }}>
-                Log multiple at once
-              </Text>
-            </View>
-          </PressableScale>
-
-          <PressableScale
-            onPress={() => router.push('/transaction-modal')}
-            style={[
-              styles.quickBtn,
-              {
-                backgroundColor: theme.colors.surface,
-                borderColor: theme.colors.border,
-                borderWidth: 1,
-                borderRadius: theme.radii.card,
-              },
-            ]}
-          >
-            <Plus size={19} color={theme.colors.accent} />
-            <View>
-              <Text style={{ fontSize: 14, fontWeight: '800', color: theme.colors.textPrimary }}>
-                Add Record
-              </Text>
-              <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
-                With calculator
-              </Text>
-            </View>
-          </PressableScale>
-        </View>
         </FadeInView>
 
         {/* Upcoming Bills (Only prominent when bills exist!) */}
@@ -562,6 +533,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 10,
   },
+  heroRow: { flexDirection: 'column', gap: 14 },
+  heroRowWide: { flexDirection: 'row', alignItems: 'stretch' },
   card: { borderWidth: 1, padding: 16, gap: 12 },
   heroTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
   label: { fontSize: 12, fontWeight: '600' },
@@ -573,20 +546,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    padding: 11,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
     borderRadius: 14,
   },
   metricLabel: { fontSize: 11, fontWeight: '600' },
   metricValue: { fontSize: 14, fontWeight: '800' },
-  quickRow: { flexDirection: 'row', gap: 10 },
-  quickBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-  },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
