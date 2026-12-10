@@ -31,6 +31,7 @@ import {
 import { computeCashFlowForecast } from '../../src/domain/accounting/forecastEngine';
 import { getTodayIso } from '../../src/utils/id';
 import { CategoryIcon } from '../../src/components/CategoryIcon';
+import { AnimatedAvatar } from '../../src/components/AnimatedAvatar';
 
 export default function HomeScreen() {
   const { theme } = useTheme();
@@ -42,6 +43,7 @@ export default function HomeScreen() {
     transactions,
     recurringTemplates,
     authSession,
+    avatarId,
     setActiveLedgerId,
     markPlannedPosted,
     deleteTransaction,
@@ -120,12 +122,22 @@ export default function HomeScreen() {
             </Pressable>
           </View>
           <Pressable
-            onPress={() => router.push('/(tabs)/settings')}
+            onPress={() => router.push(authSession ? '/(tabs)/settings' : '/auth-modal')}
             style={[
               styles.currencyPill,
-              { backgroundColor: theme.colors.surfaceElevated, borderRadius: theme.radii.pill },
+              {
+                backgroundColor: theme.colors.surfaceElevated,
+                borderRadius: theme.radii.pill,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                paddingLeft: 6,
+                paddingRight: 12,
+                paddingVertical: 4,
+              },
             ]}
           >
+            <AnimatedAvatar avatarId={authSession?.user.avatar_id ?? avatarId} size={28} />
             <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textSecondary }}>
               {authSession ? authSession.user.name.split(' ')[0] : 'Sign in'} · {currency}
             </Text>

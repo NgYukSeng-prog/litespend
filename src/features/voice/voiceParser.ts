@@ -88,6 +88,71 @@ export function resolveRelativeDate(clause: string, currentDateIso: string): str
   return currentDateIso;
 }
 
+const WORD_NUMBERS: Record<string, number> = {
+  zero: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  seventy: 70,
+  eighty: 80,
+  ninety: 90,
+};
+
+/**
+ * Convert common spoken number phrases into digits before parsing
+ * (e.g. "fifteen fifty" -> "15.50", "twenty five" -> "25", "two hundred" -> "200").
+ */
+export function normalizeSpokenNumbers(text: string): string {
+  // Handle "<tens> <ones>" -> e.g. "twenty five" -> "25"
+  let out = text.replace(
+    /\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[-\s]+(one|two|three|four|five|six|seven|eight|nine)\b/gi,
+    (_, tens, ones) =>
+      String(WORD_NUMBERS[tens.toLowerCase()] + WORD_NUMBERS[ones.toLowerCase()])
+  );
+
+  // Handle "<dollars> fifty/twenty five/cents" like "fifteen fifty" -> "15.50"
+  out = out.replace(
+    /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty)\s+(fifty|thirty|forty|twenty|ten)\b/gi,
+    (_, major, minor) =>
+      `${WORD_NUMBERS[major.toLowerCase()]}.${WORD_NUMBERS[minor.toLowerCase()]}`
+  );
+
+  // Handle standalone "<unit> hundred"
+  out = out.replace(
+    /\b(one|two|three|four|five|six|seven|eight|nine)\s+hundred\b/gi,
+    (_, unit) => String(WORD_NUMBERS[unit.toLowerCase()] * 100)
+  );
+
+  // Replace remaining number words when near currency/verb cues (avoid replacing "one" in "someone")
+  out = out.replace(
+    /\b(spent|paid|cost|for|earned|received|got|back|around|about)\s+(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b/gi,
+    (_, verb, word) => `${verb} ${WORD_NUMBERS[word.toLowerCase()]}`
+  );
+
+  return out;
+}
+
 /**
  * Apply inline self-corrections like "spent 20, uh actually make that 25" or "25 instead of 20".
  */
@@ -95,16 +160,18 @@ export function extractCorrectedAmount(clause: string): {
   amount: number | null;
   hadCorrection: boolean;
 } {
+  const normalizedClause = normalizeSpokenNumbers(clause);
+
   // Pattern 1: "actually make that 25" / "sorry 25" / "no wait 25" / "make it 25.50"
   const correctionPattern =
     /(?:actually(?:\s+make\s+(?:that|it))?|make\s+(?:that|it)|sorry,?\s*(?:it\s+was)?|i\s+mean|wait,?\s*(?:it's)?)\s*(?:[$€£¥]|rm|s\$)?\s*(\d+(?:\.\d{1,2})?)/i;
-  const corrMatch = clause.match(correctionPattern);
+  const corrMatch = normalizedClause.match(correctionPattern);
   if (corrMatch) {
     return { amount: Number(corrMatch[1]), hadCorrection: true };
   }
 
   // Pattern 2: "25 instead of 20"
-  const insteadMatch = clause.match(
+  const insteadMatch = normalizedClause.match(
     /(?:[$€£¥]|rm|s\$)?\s*(\d+(?:\.\d{1,2})?)\s+instead\s+of\s+(?:[$€£¥]|rm|s\$)?\s*\d+(?:\.\d{1,2})?/i
   );
   if (insteadMatch) {
@@ -112,7 +179,7 @@ export function extractCorrectedAmount(clause: string): {
   }
 
   // Standard first monetary number (skip "1st/2nd/3rd" ordinals and "2 days ago")
-  const scrubbed = clause
+  const scrubbed = normalizedClause
     .replace(/\b\d+\s+days?\s+ago\b/gi, '')
     .replace(/\b\d+(?:st|nd|rd|th)\b/gi, '');
   const numMatch = scrubbed.match(/(?:[$€£¥]|rm|s\$)?\s*(\d+(?:\.\d{1,2})?)/i);
@@ -253,9 +320,12 @@ export function parseTranscriptLocally(
     };
   }
 
-  // Split into multi-expense clauses on sentence boundaries (preserving decimals like 15.50), semicolons, or ordinal transitions
+  // Split into multi-expense clauses on sentence boundaries (preserving decimals like 15.50),
+  // semicolons, ordinal transitions, or comma+action-verb boundaries from live STT
   const rawClauses = transcript
-    .split(/(?:(?<!\d)[.!?]+(?:\s+|$)|;+|\s+(?=(?:first|second|third|fourth|fifth|next|then|also|and\s+then|lastly|finally)\b))/i)
+    .split(
+      /(?:(?<!\d)[.!?]+(?:\s+|$)|;+|\s+(?=(?:first|second|third|fourth|fifth|next|then|also|and\s+then|after\s+that|lastly|finally)\b)|,\s+(?=(?:i\s+)?(?:spent|paid|bought|got|earned|transferred|received)\b))/i
+    )
     .map((c) => c.trim())
     .filter((c) => c.length > 2);
 

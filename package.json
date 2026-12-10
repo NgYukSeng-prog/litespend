@@ -44,6 +44,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
+    "api": "node server.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

@@ -20,9 +20,19 @@ export type BudgetPeriod = 'weekly' | 'monthly';
 
 export type RecurrenceFrequency = 'daily' | 'weekly' | 'monthly' | 'yearly';
 
-export type ThemePreset = 'pastel' | 'minimal';
+export type ThemePreset = 'pastel' | 'minimal' | 'pink';
 export type ThemeMode = 'light' | 'dark';
 export type ThemeId = `${ThemePreset}-${ThemeMode}`;
+
+export type AvatarId =
+  | 'shiba'
+  | 'cat'
+  | 'piggy'
+  | 'fox'
+  | 'bear'
+  | 'astronaut'
+  | 'owl'
+  | 'sparkle';
 
 export interface Ledger {
   id: string;

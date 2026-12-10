@@ -1,12 +1,14 @@
 -- LiteSpend: AI Voice Budget — NeonDB (PostgreSQL) Schema
--- Each Google user maps 1-to-1 to a single row in `users` via UNIQUE (google_sub).
+-- Supports Google OAuth (google_sub UNIQUE) and Email/Password login, plus animated avatar_id.
 
 create table if not exists public.users (
   id text primary key,
-  google_sub text not null unique,
-  email text not null,
+  google_sub text unique,
+  email text not null unique,
   name text not null,
   avatar_url text,
+  avatar_id text not null default 'shiba',
+  password_hash text,
   created_at bigint not null,
   last_login_at bigint not null
 );

@@ -12,6 +12,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import type {
   Account,
+  AvatarId,
   Budget,
   Category,
   ExchangeRate,
@@ -57,9 +58,16 @@ import {
   type EntitlementState,
 } from '../services/entitlements';
 import {
+  authenticateWithEmail,
   clearAuthSession,
   exchangeGoogleTokenForSession,
+  getGoogleOAuthConfig,
   getStoredAuthSession,
+  getStoredAvatarId,
+  loadCustomApiUrl,
+  saveStoredAvatarId,
+  setCustomApiUrl,
+  updateUserProfile,
   type AuthSession,
 } from '../services/googleAuth';
 import { syncWithNeonDb, type NeonSyncResult } from '../sync/neonSyncEngine';
@@ -87,9 +95,20 @@ interface AppDataContextValue {
   exchangeRates: ExchangeRate[];
   entitlement: EntitlementState;
   authSession: AuthSession | null;
+  avatarId: AvatarId;
+  backendApiUrl: string;
   undoToast: UndoToastState | null;
   setActiveLedgerId: (ledgerId: string) => void;
   refreshAll: () => Promise<void>;
+  loginWithEmail: (params: {
+    mode: 'login' | 'register';
+    email: string;
+    password: string;
+    name?: string;
+    avatarId?: AvatarId;
+  }) => Promise<AuthSession>;
+  updateAvatar: (avatarId: AvatarId, name?: string) => Promise<void>;
+  saveBackendApiUrl: (url: string) => Promise<void>;
   signInWithGoogle: (params: { idToken?: string; accessToken?: string }) => Promise<AuthSession>;
   signOutGoogle: () => Promise<void>;
   syncNow: () => Promise<NeonSyncResult>;
@@ -139,6 +158,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     planLabel: 'LiteSpend Free',
   });
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [avatarId, setAvatarId] = useState<AvatarId>('shiba');
+  const [backendApiUrl, setBackendApiUrl] = useState<string>(getGoogleOAuthConfig().apiUrl);
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
   const useWebFallbackRef = useRef<boolean>(Platform.OS === 'web');
 
@@ -200,12 +221,15 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           loadedLedgers = await listLedgers(db);
         }
 
-        const [onboardedVal, savedLedgerId, ent, storedAuth] = await Promise.all([
-          AsyncStorage.getItem(STORAGE_KEY_ONBOARDED),
-          AsyncStorage.getItem(STORAGE_KEY_ACTIVE_LEDGER),
-          getEntitlementState(),
-          getStoredAuthSession(),
-        ]);
+        const [onboardedVal, savedLedgerId, ent, storedAuth, storedAvatar, loadedApiUrl] =
+          await Promise.all([
+            AsyncStorage.getItem(STORAGE_KEY_ONBOARDED),
+            AsyncStorage.getItem(STORAGE_KEY_ACTIVE_LEDGER),
+            getEntitlementState(),
+            getStoredAuthSession(),
+            getStoredAvatarId(),
+            loadCustomApiUrl(),
+          ]);
 
         if (!mounted) return;
         const resolvedLedgerId =
@@ -217,6 +241,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         setHasCompletedOnboarding(onboardedVal === 'true');
         setEntitlement(ent);
         setAuthSession(storedAuth);
+        setAvatarId(storedAuth?.user.avatar_id ?? storedAvatar);
+        setBackendApiUrl(loadedApiUrl);
         await loadForLedger(resolvedLedgerId);
       } finally {
         if (mounted) setIsReady(true);
@@ -384,10 +410,41 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     setEntitlement(next);
   }, []);
 
+  const loginWithEmail = useCallback(
+    async (params: {
+      mode: 'login' | 'register';
+      email: string;
+      password: string;
+      name?: string;
+      avatarId?: AvatarId;
+    }) => {
+      const session = await authenticateWithEmail(params);
+      setAuthSession(session);
+      setAvatarId(session.user.avatar_id);
+      return session;
+    },
+    []
+  );
+
+  const updateAvatar = useCallback(async (nextAvatar: AvatarId, name?: string) => {
+    setAvatarId(nextAvatar);
+    await saveStoredAvatarId(nextAvatar);
+    const updatedSession = await updateUserProfile({ avatarId: nextAvatar, name });
+    if (updatedSession) {
+      setAuthSession(updatedSession);
+    }
+  }, []);
+
+  const saveBackendApiUrl = useCallback(async (url: string) => {
+    const cleaned = await setCustomApiUrl(url);
+    setBackendApiUrl(cleaned);
+  }, []);
+
   const signInWithGoogle = useCallback(
     async (params: { idToken?: string; accessToken?: string }) => {
       const session = await exchangeGoogleTokenForSession(params);
       setAuthSession(session);
+      setAvatarId(session.user.avatar_id);
       return session;
     },
     []
@@ -535,9 +592,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       exchangeRates,
       entitlement,
       authSession,
+      avatarId,
+      backendApiUrl,
       undoToast,
       setActiveLedgerId,
       refreshAll,
+      loginWithEmail,
+      updateAvatar,
+      saveBackendApiUrl,
       signInWithGoogle,
       signOutGoogle,
       syncNow,
@@ -568,9 +630,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       exchangeRates,
       entitlement,
       authSession,
+      avatarId,
+      backendApiUrl,
       undoToast,
       setActiveLedgerId,
       refreshAll,
+      loginWithEmail,
+      updateAvatar,
+      saveBackendApiUrl,
       signInWithGoogle,
       signOutGoogle,
       syncNow,

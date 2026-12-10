@@ -31,7 +31,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     ])
       .then(([savedPreset, savedMode]) => {
         if (!mounted) return;
-        if (savedPreset === 'pastel' || savedPreset === 'minimal') {
+        if (savedPreset === 'pastel' || savedPreset === 'minimal' || savedPreset === 'pink') {
           setPresetState(savedPreset);
         }
         if (savedMode === 'light' || savedMode === 'dark') {

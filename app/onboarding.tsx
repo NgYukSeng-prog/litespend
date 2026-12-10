@@ -14,8 +14,9 @@ import { Check, ChevronRight, Moon, Sparkles, Sun } from 'lucide-react-native';
 import { useTheme } from '../src/theme/ThemeContext';
 import { useAppData } from '../src/state/AppDataContext';
 import { SUPPORTED_CURRENCIES, toMinorUnits } from '../src/domain/accounting/money';
-import type { AccountType, ThemePreset } from '../src/types/domain';
+import type { AccountType, AvatarId, ThemePreset } from '../src/types/domain';
 import { CategoryIcon } from '../src/components/CategoryIcon';
+import { AvatarPicker } from '../src/components/AvatarPicker';
 
 interface StarterAccountDraft {
   key: string;
@@ -83,8 +84,9 @@ const DEFAULT_STARTERS: StarterAccountDraft[] = [
 
 export default function OnboardingScreen() {
   const { theme, preset, mode, setPreset, setMode } = useTheme();
-  const { completeOnboarding } = useAppData();
+  const { completeOnboarding, avatarId, updateAvatar } = useAppData();
   const router = useRouter();
+  const [selectedAvatar, setSelectedAvatar] = useState<AvatarId>(avatarId);
 
   const detectedCurrency = useMemo(() => {
     const locales = Localization.getLocales();
@@ -102,6 +104,7 @@ export default function OnboardingScreen() {
   const handleFinish = async (useDefaults = false) => {
     setSaving(true);
     try {
+      await updateAvatar(selectedAvatar);
       const selected = (useDefaults ? DEFAULT_STARTERS : starters).filter((s) => s.enabled);
       const finalList = selected.length > 0 ? selected : [DEFAULT_STARTERS[0]];
 
@@ -330,10 +333,10 @@ export default function OnboardingScreen() {
         {step === 2 && (
           <View style={styles.stepBox}>
             <Text style={[styles.title, { color: theme.colors.textPrimary }]}>
-              Choose your vibe
+              Choose your vibe & mascot
             </Text>
             <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>
-              Switch between Soft Pastel and Crisp Minimal anytime—zero ads in both Free and Pro.
+              Pick Soft Pastel (Orange), Crisp Minimal (Grey), or Blush Pink—zero ads in both Free and Pro.
             </Text>
 
             <View style={{ gap: 12 }}>
@@ -341,15 +344,21 @@ export default function OnboardingScreen() {
                 [
                   {
                     id: 'pastel' as ThemePreset,
-                    title: 'Soft Pastel (Cute Mode)',
+                    title: 'Soft Pastel (Warm Orange)',
                     desc: 'Warm cream surfaces, pill-rounded cards, calm friendly palette.',
                     swatches: ['#FFF9F4', '#E07A5F', '#2B8A6E', '#6C63FF'],
                   },
                   {
                     id: 'minimal' as ThemePreset,
-                    title: 'Crisp Minimal (Pro Mode)',
+                    title: 'Crisp Minimal (Sleek Grey)',
                     desc: 'Clean fintech hierarchy, sharp edges, high-contrast neutral tones.',
                     swatches: ['#F8FAFC', '#0F172A', '#059669', '#2563EB'],
+                  },
+                  {
+                    id: 'pink' as ThemePreset,
+                    title: 'Blush Pink (Sakura)',
+                    desc: 'Soft rose surfaces, playful pink accents, crisp readability.',
+                    swatches: ['#FFF5F8', '#EC4899', '#9333EA', '#059669'],
                   },
                 ] as const
               ).map((option) => {
@@ -436,6 +445,11 @@ export default function OnboardingScreen() {
                 </Text>
               </Pressable>
             </View>
+
+            <Text style={[styles.accountName, { color: theme.colors.textPrimary, marginTop: 8 }]}>
+              Pick Your Animated Mascot
+            </Text>
+            <AvatarPicker selected={selectedAvatar} onSelect={setSelectedAvatar} />
           </View>
         )}
       </ScrollView>

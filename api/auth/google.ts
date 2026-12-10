@@ -90,20 +90,21 @@ export async function POST(req: Request) {
     const userId = `usr_${profile.sub}`;
 
     const rows = (await sql`
-      INSERT INTO public.users (id, google_sub, email, name, avatar_url, created_at, last_login_at)
-      VALUES (${userId}, ${profile.sub}, ${profile.email}, ${profile.name}, ${profile.picture ?? null}, ${now}, ${now})
+      INSERT INTO public.users (id, google_sub, email, name, avatar_url, avatar_id, created_at, last_login_at)
+      VALUES (${userId}, ${profile.sub}, ${profile.email.toLowerCase()}, ${profile.name}, ${profile.picture ?? null}, 'shiba', ${now}, ${now})
       ON CONFLICT (google_sub) DO UPDATE SET
         email = EXCLUDED.email,
         name = EXCLUDED.name,
         avatar_url = EXCLUDED.avatar_url,
         last_login_at = EXCLUDED.last_login_at
-      RETURNING id, google_sub, email, name, avatar_url
+      RETURNING id, google_sub, email, name, avatar_url, avatar_id
     `) as Array<{
       id: string;
       google_sub: string;
       email: string;
       name: string;
       avatar_url: string | null;
+      avatar_id: string;
     }>;
 
     const user = rows[0];

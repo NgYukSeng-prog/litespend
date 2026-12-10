@@ -164,4 +164,21 @@ describe('AI Voice-to-Multi-Expense Parser', () => {
     expect(validated.transactions[0].currency).toBe('USD');
     expect(validated.transactions[0].tags).toEqual(['morning']);
   });
+
+  it('normalizes spoken number words from free live STT into exact amounts', () => {
+    const parsed = parseTranscriptLocally({
+      transcript:
+        'Spent fifteen fifty on coffee, bought groceries for twenty five',
+      categories: CATEGORIES,
+      accounts: ACCOUNTS,
+      defaultCurrency: 'USD',
+      currentDateIso: '2026-03-10',
+    });
+
+    expect(parsed.transactions).toHaveLength(2);
+    expect(parsed.transactions[0].amount).toBe(15.5);
+    expect(parsed.transactions[0].category_name).toBe('Coffee & Drinks');
+    expect(parsed.transactions[1].amount).toBe(25);
+    expect(parsed.transactions[1].category_name).toBe('Groceries');
+  });
 });

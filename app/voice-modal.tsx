@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -38,6 +39,11 @@ import {
   parseVoiceTransactions,
   type DraftTransactionItem,
 } from '../src/features/voice/voiceParser';
+import {
+  isFreeLiveSttSupported,
+  startFreeLiveStt,
+  type LiveSttController,
+} from '../src/features/voice/freeStt';
 import { VoiceWaveform } from '../src/features/voice/VoiceWaveform';
 import { CategoryIcon } from '../src/components/CategoryIcon';
 
@@ -66,6 +72,7 @@ export default function VoiceModal() {
   const [drafts, setDrafts] = useState<DraftTransactionItem[]>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [meterLevel, setMeterLevel] = useState(0.35);
+  const [isLiveListening, setIsLiveListening] = useState(false);
   const [committing, setCommitting] = useState(false);
 
   const audioRecorder = useAudioRecorder({
@@ -74,6 +81,8 @@ export default function VoiceModal() {
   });
   const recorderState = useAudioRecorderState(audioRecorder, 150);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const sttControllerRef = useRef<LiveSttController | null>(null);
+  const freeSttAvailable = isFreeLiveSttSupported();
 
   const currency = activeLedger?.currency ?? 'USD';
 
@@ -94,10 +103,38 @@ export default function VoiceModal() {
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+      sttControllerRef.current?.stop();
     };
   }, []);
 
   const startRecording = async () => {
+    // 1. On Web (Chrome/Edge/Safari), start 100% Free Live Web Speech STT immediately
+    if (Platform.OS === 'web' && freeSttAvailable) {
+      const controller = startFreeLiveStt({
+        onTranscript: (fullText) => {
+          setTranscriptInput(fullText);
+          setMeterLevel(0.45 + Math.random() * 0.45);
+        },
+        onError: () => {
+          setIsLiveListening(false);
+        },
+        onEnd: () => {
+          setIsLiveListening(false);
+        },
+      });
+      if (controller) {
+        sttControllerRef.current = controller;
+        setIsLiveListening(true);
+        setElapsedSec(0);
+        if (timerRef.current) clearInterval(timerRef.current);
+        timerRef.current = setInterval(() => {
+          setElapsedSec((s) => s + 1);
+        }, 1000);
+        return;
+      }
+    }
+
+    // 2. Native iOS / Android: use expo-audio recorder
     try {
       const perm = await AudioModule.requestRecordingPermissionsAsync();
       if (!perm.granted) {
@@ -109,6 +146,7 @@ export default function VoiceModal() {
       }
       await audioRecorder.prepareToRecordAsync();
       audioRecorder.record();
+      setIsLiveListening(true);
       setElapsedSec(0);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       timerRef.current = setInterval(() => {
@@ -127,6 +165,11 @@ export default function VoiceModal() {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    if (sttControllerRef.current) {
+      sttControllerRef.current.stop();
+      sttControllerRef.current = null;
+    }
+    setIsLiveListening(false);
 
     let audioBase64: string | undefined;
     if (recorderState.isRecording) {
@@ -322,13 +365,17 @@ export default function VoiceModal() {
             </View>
 
             <VoiceWaveform
-              isRecording={recorderState.isRecording}
+              isRecording={isLiveListening || recorderState.isRecording}
               level={meterLevel}
               color={theme.colors.voiceMicBg}
             />
 
             <Text style={[styles.timerText, { color: theme.colors.textPrimary }]}>
-              {recorderState.isRecording ? `Listening · ${formatTimer(elapsedSec)}` : 'Ready to Record'}
+              {isLiveListening || recorderState.isRecording
+                ? `Listening (Free Live STT) · ${formatTimer(elapsedSec)}`
+                : freeSttAvailable
+                ? 'Free Live Speech-to-Text Ready'
+                : 'Ready to Record or Type'}
             </Text>
 
             {/* Live Transcript Preview / Editable Fallback */}
@@ -336,7 +383,7 @@ export default function VoiceModal() {
               value={transcriptInput}
               onChangeText={setTranscriptInput}
               multiline
-              placeholder="Live transcript preview (or type/paste a multi-expense note to parse)…"
+              placeholder="Live transcript appears here as you speak (or type/paste a note)…"
               placeholderTextColor={theme.colors.textMuted}
               style={[
                 styles.transcriptBox,
@@ -360,7 +407,7 @@ export default function VoiceModal() {
                 <Text style={{ fontWeight: '700', color: theme.colors.textSecondary }}>Cancel</Text>
               </Pressable>
 
-              {!recorderState.isRecording ? (
+              {!isLiveListening && !recorderState.isRecording ? (
                 <>
                   <Pressable
                     onPress={() => void startRecording()}

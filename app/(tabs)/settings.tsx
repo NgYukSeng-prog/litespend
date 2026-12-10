@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -10,11 +10,11 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import * as Google from 'expo-auth-session/providers/google';
+import { useRouter } from 'expo-router';
 import {
   BookOpen,
-  Database,
   Download,
+  LogIn,
   LogOut,
   Moon,
   Palette,
@@ -22,17 +22,14 @@ import {
   RefreshCw,
   Sparkles,
   Sun,
-  UserCheck,
 } from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
 import { useAppData } from '../../src/state/AppDataContext';
 import { SUPPORTED_CURRENCIES } from '../../src/domain/accounting/money';
 import { createId } from '../../src/utils/id';
-import {
-  getGoogleOAuthConfig,
-  isGoogleAuthConfigured,
-  isNeonApiConfigured,
-} from '../../src/services/googleAuth';
+import { AnimatedAvatar } from '../../src/components/AnimatedAvatar';
+import { AvatarPicker } from '../../src/components/AvatarPicker';
+import { testNeonBackendHealth } from '../../src/services/googleAuth';
 
 export default function SettingsScreen() {
   const { theme, preset, mode, setPreset, setMode } = useTheme();
@@ -42,59 +39,26 @@ export default function SettingsScreen() {
     transactions,
     entitlement,
     authSession,
+    avatarId,
+    backendApiUrl,
     toggleDevPro,
     saveLedger,
     setActiveLedgerId,
-    signInWithGoogle,
+    updateAvatar,
+    saveBackendApiUrl,
     signOutGoogle,
     syncNow,
   } = useAppData();
+  const router = useRouter();
 
-  const googleCfg = getGoogleOAuthConfig();
-  const googleReady = isGoogleAuthConfigured();
-  const neonReady = isNeonApiConfigured();
-
-  const [request, response, promptAsync] = Google.useAuthRequest({
-    webClientId: googleCfg.webClientId || 'unconfigured',
-    iosClientId: googleCfg.iosClientId || undefined,
-    androidClientId: googleCfg.androidClientId || undefined,
-  });
-
+  const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+  const [showApiConfig, setShowApiConfig] = useState(false);
+  const [apiInput, setApiInput] = useState(backendApiUrl);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [showNewLedger, setShowNewLedger] = useState(false);
   const [newLedgerName, setNewLedgerName] = useState('');
   const [newLedgerCurrency, setNewLedgerCurrency] = useState('USD');
-
-  useEffect(() => {
-    if (response?.type === 'success') {
-      const idToken = response.authentication?.idToken ?? undefined;
-      const accessToken = response.authentication?.accessToken ?? undefined;
-      if (idToken || accessToken) {
-        void signInWithGoogle({ idToken, accessToken })
-          .then((session) => {
-            setSyncMessage(`Signed in as ${session.user.email}.`);
-          })
-          .catch((err) => {
-            Alert.alert(
-              'Google Sign-In Error',
-              err instanceof Error ? err.message : 'Unable to complete sign-in.'
-            );
-          });
-      }
-    }
-  }, [response, signInWithGoogle]);
-
-  const handleGoogleLoginPress = async () => {
-    if (!googleReady) {
-      Alert.alert(
-        'Google Sign-In Setup Needed',
-        'To enable live Google login, set EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID (and EXPO_PUBLIC_NEON_API_URL for NeonDB sync) in your .env before building.'
-      );
-      return;
-    }
-    await promptAsync();
-  };
 
   const handleSyncNow = async () => {
     setSyncing(true);
@@ -104,6 +68,12 @@ export default function SettingsScreen() {
     } finally {
       setSyncing(false);
     }
+  };
+
+  const handleConnectServer = async () => {
+    await saveBackendApiUrl(apiInput);
+    const res = await testNeonBackendHealth(apiInput);
+    setSyncMessage(res.message);
   };
 
   const handleCreateLedger = async () => {
@@ -146,7 +116,7 @@ export default function SettingsScreen() {
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Settings</Text>
 
-        {/* 1. Single Google Account + NeonDB Cloud Database */}
+        {/* 1. Account, Animated Avatar & NeonDB Sync */}
         <View
           style={[
             styles.card,
@@ -158,38 +128,46 @@ export default function SettingsScreen() {
           ]}
         >
           <View style={styles.rowHeader}>
-            {authSession ? (
-              <UserCheck size={20} color={theme.colors.income} />
-            ) : (
-              <Database size={20} color={theme.colors.transfer} />
-            )}
+            <Pressable onPress={() => setShowAvatarPicker((v) => !v)}>
+              <AnimatedAvatar avatarId={authSession?.user.avatar_id ?? avatarId} size={54} />
+            </Pressable>
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.textPrimary }}>
-                {authSession ? authSession.user.name : 'Google Account & NeonDB Sync'}
+                {authSession ? authSession.user.name : 'Guest Account'}
               </Text>
               <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
                 {authSession
-                  ? `${authSession.user.email} · One account per Google login`
-                  : 'Sign in with Google to save and sync your data in NeonDB PostgreSQL.'}
+                  ? `${authSession.user.email} (${
+                      authSession.mode === 'neondb' ? 'NeonDB Cloud' : 'Local Device'
+                    })`
+                  : 'Sign in or create an account to save your profile & NeonDB data.'}
               </Text>
+              <Pressable onPress={() => setShowAvatarPicker((v) => !v)}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.accent, marginTop: 3 }}>
+                  {showAvatarPicker ? 'Hide Avatar Picker' : 'Change Animated Avatar'}
+                </Text>
+              </Pressable>
             </View>
           </View>
 
+          {showAvatarPicker && (
+            <AvatarPicker
+              selected={authSession?.user.avatar_id ?? avatarId}
+              onSelect={(id) => void updateAvatar(id)}
+            />
+          )}
+
           {!authSession ? (
             <Pressable
-              onPress={() => void handleGoogleLoginPress()}
-              disabled={googleReady && !request}
+              onPress={() => router.push('/auth-modal')}
               style={[
-                styles.googleBtn,
-                {
-                  backgroundColor: theme.colors.surfaceElevated,
-                  borderColor: theme.colors.border,
-                  borderRadius: theme.radii.button,
-                },
+                styles.actionBtn,
+                { backgroundColor: theme.colors.accent, borderRadius: theme.radii.button },
               ]}
             >
-              <Text style={{ fontSize: 14, fontWeight: '800', color: theme.colors.textPrimary }}>
-                Continue with Google
+              <LogIn size={16} color={theme.colors.accentText} />
+              <Text style={{ fontSize: 14, fontWeight: '800', color: theme.colors.accentText }}>
+                Sign In / Create Account
               </Text>
             </Pressable>
           ) : (
@@ -220,17 +198,51 @@ export default function SettingsScreen() {
             </View>
           )}
 
-          <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
-            {neonReady
-              ? 'NeonDB API connected'
-              : 'Local-first storage active (deploy /api + NeonDB to sync across devices).'}
-          </Text>
+          <Pressable onPress={() => setShowApiConfig((v) => !v)}>
+            <Text style={{ fontSize: 11, fontWeight: '700', color: theme.colors.transfer }}>
+              {backendApiUrl
+                ? `Backend Server: ${backendApiUrl} (Tap to edit)`
+                : 'Configure NeonDB API Server URL'}
+            </Text>
+          </Pressable>
+
+          {showApiConfig && (
+            <View style={{ gap: 8 }}>
+              <TextInput
+                value={apiInput}
+                onChangeText={setApiInput}
+                autoCapitalize="none"
+                placeholder="http://localhost:8787 or https://your-api.vercel.app"
+                placeholderTextColor={theme.colors.textMuted}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: theme.colors.surfaceMuted,
+                    color: theme.colors.textPrimary,
+                    borderRadius: theme.radii.input,
+                  },
+                ]}
+              />
+              <Pressable
+                onPress={() => void handleConnectServer()}
+                style={[
+                  styles.actionBtn,
+                  { backgroundColor: theme.colors.transfer, borderRadius: theme.radii.button },
+                ]}
+              >
+                <Text style={{ fontWeight: '700', color: '#FFFFFF' }}>
+                  Save & Verify NeonDB Connection
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
           {syncMessage && (
             <Text style={{ fontSize: 12, color: theme.colors.textSecondary }}>{syncMessage}</Text>
           )}
         </View>
 
-        {/* 2. Pro Features & Dev Toggle */}
+        {/* 2. Pro Features & Free Live STT */}
         <View
           style={[
             styles.card,
@@ -248,7 +260,7 @@ export default function SettingsScreen() {
                 {entitlement.planLabel}
               </Text>
               <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
-                Always ad-free. Pro unlocks AI Voice multi-expense logging.
+                Always ad-free. Pro unlocks Free Live Speech-to-Text multi-expense logging.
               </Text>
             </View>
           </View>
@@ -259,14 +271,14 @@ export default function SettingsScreen() {
                 Try Pro Mode (Dev Toggle)
               </Text>
               <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
-                Turn on to test the AI Voice Batch Logger immediately.
+                Enable to test Voice Batch Logger immediately.
               </Text>
             </View>
             <Switch value={entitlement.isPro} onValueChange={(v) => void toggleDevPro(v)} />
           </View>
         </View>
 
-        {/* 3. Theme & Appearance */}
+        {/* 3. Theme Templates: Orange (Soft Pastel), Grey (Crisp Minimal), Pink (Blush Pink) */}
         <View
           style={[
             styles.card,
@@ -280,53 +292,43 @@ export default function SettingsScreen() {
           <View style={styles.rowHeader}>
             <Palette size={18} color={theme.colors.accent} />
             <Text style={{ fontSize: 15, fontWeight: '800', color: theme.colors.textPrimary }}>
-              Appearance
+              Theme Templates
             </Text>
           </View>
 
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            <Pressable
-              onPress={() => setPreset('pastel')}
-              style={[
-                styles.choiceBtn,
-                {
-                  backgroundColor:
-                    preset === 'pastel' ? theme.colors.accent : theme.colors.surfaceMuted,
-                  borderRadius: theme.radii.button,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  fontWeight: '700',
-                  color:
-                    preset === 'pastel' ? theme.colors.accentText : theme.colors.textPrimary,
-                }}
-              >
-                Soft Pastel
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setPreset('minimal')}
-              style={[
-                styles.choiceBtn,
-                {
-                  backgroundColor:
-                    preset === 'minimal' ? theme.colors.accent : theme.colors.surfaceMuted,
-                  borderRadius: theme.radii.button,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  fontWeight: '700',
-                  color:
-                    preset === 'minimal' ? theme.colors.accentText : theme.colors.textPrimary,
-                }}
-              >
-                Crisp Minimal
-              </Text>
-            </Pressable>
+            {(
+              [
+                { id: 'pastel' as const, label: 'Orange', dot: '#E07A5F' },
+                { id: 'minimal' as const, label: 'Grey', dot: '#334155' },
+                { id: 'pink' as const, label: 'Pink', dot: '#EC4899' },
+              ] as const
+            ).map((tpl) => {
+              const active = preset === tpl.id;
+              return (
+                <Pressable
+                  key={tpl.id}
+                  onPress={() => setPreset(tpl.id)}
+                  style={[
+                    styles.choiceBtn,
+                    {
+                      backgroundColor: active ? theme.colors.accent : theme.colors.surfaceMuted,
+                      borderRadius: theme.radii.button,
+                    },
+                  ]}
+                >
+                  <View style={[styles.colorDot, { backgroundColor: tpl.dot }]} />
+                  <Text
+                    style={{
+                      fontWeight: '700',
+                      color: active ? theme.colors.accentText : theme.colors.textPrimary,
+                    }}
+                  >
+                    {tpl.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
 
           <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -539,15 +541,9 @@ const styles = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 120, gap: 14 },
   title: { fontSize: 26, fontWeight: '800' },
   card: { borderWidth: 1, padding: 16, gap: 12 },
-  rowHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  rowHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  googleBtn: {
-    borderWidth: 1,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   choiceBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -555,6 +551,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     paddingVertical: 11,
+  },
+  colorDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.6)',
   },
   signOutBtn: {
     flexDirection: 'row',
@@ -577,6 +580,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 11,
+    paddingVertical: 12,
   },
 });

@@ -9,7 +9,7 @@ import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getDatabase, listAccounts, listBudgets, listLedgers, listRecurringTemplates, listTransactions } from '../db/nativeDb';
 import { readWebSnapshot } from '../db/webStore';
-import { getGoogleOAuthConfig, getStoredAuthSession } from '../services/googleAuth';
+import { getGoogleOAuthConfig, getStoredAuthSession, loadCustomApiUrl } from '../services/googleAuth';
 
 const SYNC_CURSOR_KEY = '@litespend/neon_last_sync_at';
 
@@ -20,13 +20,14 @@ export interface NeonSyncResult {
 }
 
 export async function syncWithNeonDb(): Promise<NeonSyncResult> {
+  await loadCustomApiUrl();
   const { apiUrl } = getGoogleOAuthConfig();
   if (!apiUrl) {
     return {
       status: 'unconfigured',
       pushedCount: 0,
       message:
-        'Local-first mode active. Deploy /api with NEON_DATABASE_URL and set EXPO_PUBLIC_NEON_API_URL to sync to NeonDB.',
+        'Local-first mode active. Connect your NeonDB API URL in Account / Settings to sync across devices.',
     };
   }
 

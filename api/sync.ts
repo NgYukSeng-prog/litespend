@@ -8,7 +8,7 @@ import {
   extractBearerToken,
   getNeonSql,
   verifySessionToken,
-} from '../_lib/neon';
+} from './_lib/neon';
 
 interface SyncPushPayload {
   ledgers?: Array<Record<string, unknown>>;
