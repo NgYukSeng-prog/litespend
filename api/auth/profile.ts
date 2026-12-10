@@ -4,23 +4,24 @@
  */
 
 import {
-  API_CORS_HEADERS,
   extractBearerToken,
+  getCorsHeaders,
   getNeonSql,
   verifySessionToken,
 } from '../_lib/neon';
 
-export async function OPTIONS() {
-  return new Response('ok', { headers: API_CORS_HEADERS });
+export async function OPTIONS(req: Request) {
+  return new Response('ok', { headers: getCorsHeaders(req) });
 }
 
 export async function POST(req: Request) {
+  const headers = getCorsHeaders(req);
   const token = extractBearerToken(req);
   const claims = token ? verifySessionToken(token) : null;
   if (!claims) {
     return new Response(JSON.stringify({ error: 'Unauthorized' }), {
       status: 401,
-      headers: API_CORS_HEADERS,
+      headers,
     });
   }
 
@@ -33,17 +34,17 @@ export async function POST(req: Request) {
         name = COALESCE(${body.name?.trim() || null}, name),
         avatar_id = COALESCE(${body.avatar_id || null}, avatar_id)
       WHERE id = ${claims.userId}
-      RETURNING id, google_sub, email, name, avatar_url, avatar_id
+      RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
     `) as Array<Record<string, unknown>>;
 
     return new Response(JSON.stringify({ user: rows[0] }), {
       status: 200,
-      headers: API_CORS_HEADERS,
+      headers,
     });
   } catch (err) {
     return new Response(
       JSON.stringify({ error: err instanceof Error ? err.message : 'Profile update failed' }),
-      { status: 500, headers: API_CORS_HEADERS }
+      { status: 500, headers }
     );
   }
 }

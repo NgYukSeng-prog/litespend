@@ -19,7 +19,30 @@ import type {
 } from '../../types/domain';
 import { addDaysIso, parseIsoDate } from '../../domain/accounting/creditCardCycle';
 import { toMinorUnits } from '../../domain/accounting/money';
+import {
+  getGoogleOAuthConfig,
+  getStoredAuthSession,
+  loadCustomApiUrl,
+} from '../../services/authSessionStorage';
 import { createId } from '../../utils/id';
+
+export class VoiceApiError extends Error {
+  status: number;
+  code: string;
+  constructor(message: string, status: number, code: string) {
+    super(message);
+    this.name = 'VoiceApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface VoiceQuotaInfo {
+  tier: 'pro' | 'free';
+  used: number;
+  limit: number;
+  remaining: number;
+}
 
 export interface DraftTransactionItem {
   draftId: string;
@@ -481,13 +504,21 @@ export function validateVoiceParseResponse(raw: unknown): VoiceParseResponse {
 
 /**
  * End-to-end Voice Parsing Entrypoint:
- * Uses Supabase Edge Function `/functions/v1/parse-voice-transactions` when configured,
- * falling back cleanly to the deterministic local multi-expense parser when offline or unconfigured.
+ * - Primary path: calls `/api/voice-parse` (Gemini 2.5 Flash) with Bearer session token.
+ *   If server explicitly returns 401/403/429 (auth or quota exceeded), throws VoiceApiError
+ *   so server-side abuse limits cannot be bypassed.
+ * - Fallback: uses `parseTranscriptLocally` ONLY when offline / backend unreachable.
  */
 export async function parseVoiceTransactions(
   input: VoiceParseInput
-): Promise<{ response: VoiceParseResponse; source: 'edge_gemini' | 'local_fallback' }> {
-  const neonApiUrl = process.env.EXPO_PUBLIC_NEON_API_URL;
+): Promise<{
+  response: VoiceParseResponse;
+  source: 'edge_gemini' | 'local_fallback';
+  quota?: VoiceQuotaInfo;
+}> {
+  await loadCustomApiUrl();
+  const neonApiUrl = getGoogleOAuthConfig().apiUrl;
+  const session = await getStoredAuthSession();
   const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 
@@ -505,23 +536,41 @@ export async function parseVoiceTransactions(
     current_date: input.currentDateIso,
   });
 
-  if (neonApiUrl) {
+  if (neonApiUrl && session?.token && session.mode === 'neondb') {
     try {
       const endpoint = `${neonApiUrl.replace(/\/$/, '')}/api/voice-parse`;
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
         body: requestBody,
       });
+
+      if (res.status === 401 || res.status === 403 || res.status === 429 || res.status === 413) {
+        const errJson = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+        };
+        throw new VoiceApiError(
+          errJson.error ?? 'Voice parsing limit reached.',
+          res.status,
+          errJson.code ?? 'QUOTA_OR_AUTH'
+        );
+      }
+
       if (res.ok) {
-        const json = await res.json();
+        const json = (await res.json()) as Record<string, unknown> & { quota?: VoiceQuotaInfo };
         return {
           response: validateVoiceParseResponse(json),
           source: 'edge_gemini',
+          quota: json.quota,
         };
       }
-    } catch {
-      // Fall through to Supabase or local parser
+    } catch (err) {
+      if (err instanceof VoiceApiError) throw err;
+      // Network offline or backend unreachable -> fall through to local instant parser
     }
   }
 

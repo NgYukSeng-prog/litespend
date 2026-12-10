@@ -54,6 +54,7 @@ import {
 } from '../db/webStore';
 import {
   getEntitlementState,
+  incrementLocalTrialUsedCount,
   setDevProEnabled,
   type EntitlementState,
 } from '../services/entitlements';
@@ -124,6 +125,8 @@ interface AppDataContextValue {
   saveRecurringTemplate: (tpl: RecurringTemplate) => Promise<void>;
   saveExchangeRate: (rate: ExchangeRate) => Promise<void>;
   toggleDevPro: (enabled: boolean) => Promise<void>;
+  recordVoiceTrialUse: () => Promise<void>;
+  refreshEntitlement: () => Promise<void>;
   completeOnboarding: (params: {
     currency: string;
     starterAccounts: Array<{
@@ -156,6 +159,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     isPro: false,
     source: 'free',
     planLabel: 'LiteSpend Free',
+    devToggleAllowed: false,
+    trialUsed: 0,
+    trialRemaining: 5,
   });
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [avatarId, setAvatarId] = useState<AvatarId>('shiba');
@@ -423,6 +429,17 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     setEntitlement(next);
   }, []);
 
+  const refreshEntitlement = useCallback(async () => {
+    const next = await getEntitlementState();
+    setEntitlement(next);
+  }, []);
+
+  const recordVoiceTrialUse = useCallback(async () => {
+    await incrementLocalTrialUsedCount();
+    const next = await getEntitlementState();
+    setEntitlement(next);
+  }, []);
+
   const loginWithEmail = useCallback(
     async (params: {
       mode: 'login' | 'register';
@@ -434,10 +451,11 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       const session = await authenticateWithEmail(params);
       setAuthSession(session);
       setAvatarId(session.user.avatar_id);
+      await refreshEntitlement();
       triggerAutoSync();
       return session;
     },
-    [triggerAutoSync]
+    [refreshEntitlement, triggerAutoSync]
   );
 
   const updateAvatar = useCallback(async (nextAvatar: AvatarId, name?: string) => {
@@ -460,16 +478,18 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       const session = await exchangeGoogleTokenForSession(params);
       setAuthSession(session);
       setAvatarId(session.user.avatar_id);
+      await refreshEntitlement();
       triggerAutoSync();
       return session;
     },
-    [triggerAutoSync]
+    [refreshEntitlement, triggerAutoSync]
   );
 
   const signOutGoogle = useCallback(async () => {
     await clearAuthSession();
     setAuthSession(null);
-  }, []);
+    await refreshEntitlement();
+  }, [refreshEntitlement]);
 
   const syncNow = useCallback(async () => {
     return syncWithNeonDb();
@@ -631,6 +651,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       saveRecurringTemplate,
       saveExchangeRate,
       toggleDevPro,
+      recordVoiceTrialUse,
+      refreshEntitlement,
       completeOnboarding,
     }),
     [
@@ -669,6 +691,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       saveRecurringTemplate,
       saveExchangeRate,
       toggleDevPro,
+      recordVoiceTrialUse,
+      refreshEntitlement,
       completeOnboarding,
     ]
   );

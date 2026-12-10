@@ -2,10 +2,10 @@
  * POST /api/auth/google
  *
  * Verifies a Google OAuth token (id_token or access_token), enforces a single account per Google user
- * via `users.google_sub` UNIQUE constraint in NeonDB, and issues a signed session token.
+ * in NeonDB `public.users`, and issues a signed HMAC-SHA256 session token.
  */
 
-import { API_CORS_HEADERS, getNeonSql, signSessionToken } from '../_lib/neon';
+import { getCorsHeaders, getNeonSql, signSessionToken } from '../_lib/neon';
 
 interface GoogleTokenRequest {
   id_token?: string;
@@ -44,7 +44,7 @@ async function verifyGoogleCredentials(body: GoogleTokenRequest): Promise<Google
     }
     return {
       sub: info.sub,
-      email: info.email,
+      email: info.email.toLowerCase(),
       name: info.name ?? info.email.split('@')[0],
       picture: info.picture,
     };
@@ -68,7 +68,7 @@ async function verifyGoogleCredentials(body: GoogleTokenRequest): Promise<Google
     }
     return {
       sub: info.sub,
-      email: info.email,
+      email: info.email.toLowerCase(),
       name: info.name ?? info.email.split('@')[0],
       picture: info.picture,
     };
@@ -77,47 +77,74 @@ async function verifyGoogleCredentials(body: GoogleTokenRequest): Promise<Google
   throw new Error('Provide either id_token or access_token.');
 }
 
-export async function OPTIONS() {
-  return new Response('ok', { headers: API_CORS_HEADERS });
+export async function OPTIONS(req: Request) {
+  return new Response('ok', { headers: getCorsHeaders(req) });
 }
 
 export async function POST(req: Request) {
+  const headers = getCorsHeaders(req);
   try {
     const body = (await req.json()) as GoogleTokenRequest;
     const profile = await verifyGoogleCredentials(body);
     const sql = getNeonSql();
     const now = Date.now();
-    const userId = `usr_${profile.sub}`;
 
-    const rows = (await sql`
-      INSERT INTO public.users (id, google_sub, email, name, avatar_url, avatar_id, created_at, last_login_at)
-      VALUES (${userId}, ${profile.sub}, ${profile.email.toLowerCase()}, ${profile.name}, ${profile.picture ?? null}, 'shiba', ${now}, ${now})
-      ON CONFLICT (google_sub) DO UPDATE SET
-        email = EXCLUDED.email,
-        name = EXCLUDED.name,
-        avatar_url = EXCLUDED.avatar_url,
-        last_login_at = EXCLUDED.last_login_at
-      RETURNING id, google_sub, email, name, avatar_url, avatar_id
+    // Check if user already exists by google_sub OR email (prevents duplicate account conflict)
+    const existingRows = (await sql`
+      SELECT id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
+      FROM public.users
+      WHERE google_sub = ${profile.sub} OR lower(email) = ${profile.email}
+      LIMIT 1
     `) as Array<{
       id: string;
-      google_sub: string;
+      google_sub: string | null;
       email: string;
       name: string;
       avatar_url: string | null;
       avatar_id: string;
+      is_pro: boolean;
+      voice_trial_used_count: number;
     }>;
 
-    const user = rows[0];
-    const token = signSessionToken({ userId: user.id, email: user.email });
+    let user: {
+      id: string;
+      google_sub: string | null;
+      email: string;
+      name: string;
+      avatar_url: string | null;
+      avatar_id: string;
+      is_pro: boolean;
+      voice_trial_used_count: number;
+    };
 
-    return new Response(JSON.stringify({ token, user }), {
-      status: 200,
-      headers: API_CORS_HEADERS,
-    });
+    if (existingRows.length > 0) {
+      const updated = (await sql`
+        UPDATE public.users
+        SET
+          google_sub = COALESCE(google_sub, ${profile.sub}),
+          name = COALESCE(NULLIF(name, ''), ${profile.name}),
+          avatar_url = COALESCE(${profile.picture ?? null}, avatar_url),
+          last_login_at = ${now}
+        WHERE id = ${existingRows[0].id}
+        RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
+      `) as typeof existingRows;
+      user = updated[0];
+    } else {
+      const userId = `usr_${profile.sub}`;
+      const inserted = (await sql`
+        INSERT INTO public.users (id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count, voice_daily_used_count, created_at, last_login_at)
+        VALUES (${userId}, ${profile.sub}, ${profile.email}, ${profile.name}, ${profile.picture ?? null}, 'shiba', false, 0, 0, ${now}, ${now})
+        RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
+      `) as typeof existingRows;
+      user = inserted[0];
+    }
+
+    const token = signSessionToken({ userId: user.id, email: user.email });
+    return new Response(JSON.stringify({ token, user }), { status: 200, headers });
   } catch (err) {
     return new Response(
       JSON.stringify({ error: err instanceof Error ? err.message : 'Google auth failed' }),
-      { status: 401, headers: API_CORS_HEADERS }
+      { status: 401, headers }
     );
   }
 }

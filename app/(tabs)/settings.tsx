@@ -13,12 +13,16 @@ import { useRouter } from 'expo-router';
 import {
   BookOpen,
   Check,
+  ChevronRight,
   Download,
+  HelpCircle,
+  Info,
   LogIn,
   LogOut,
   Moon,
   Palette,
   Plus,
+  ShieldCheck,
   Sparkles,
   Sun,
 } from 'lucide-react-native';
@@ -225,7 +229,7 @@ export default function SettingsScreen() {
           )}
         </View>
 
-        {/* 2. Pro Features & Free Live STT */}
+        {/* 2. Pro Features & Free Live STT (Dev Toggle hidden in production!) */}
         <View
           style={[
             styles.card,
@@ -243,22 +247,26 @@ export default function SettingsScreen() {
                 {entitlement.planLabel}
               </Text>
               <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
-                Always ad-free. Pro unlocks Free Live Speech-to-Text multi-expense logging.
+                {entitlement.isPro
+                  ? 'Ad-free · AI Voice Batch Logger unlocked.'
+                  : `Ad-free · ${entitlement.trialRemaining} of 5 free AI Voice parses remaining.`}
               </Text>
             </View>
           </View>
 
-          <View style={styles.switchRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={{ fontWeight: '700', color: theme.colors.textPrimary }}>
-                Pro Mode Active
-              </Text>
-              <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
-                Toggle Pro access for the AI Voice Batch Logger.
-              </Text>
+          {entitlement.devToggleAllowed && (
+            <View style={styles.switchRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontWeight: '700', color: theme.colors.textPrimary }}>
+                  Dev Pro Toggle
+                </Text>
+                <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
+                  Visible in development builds only.
+                </Text>
+              </View>
+              <Switch value={entitlement.isPro} onValueChange={(v) => void toggleDevPro(v)} />
             </View>
-            <Switch value={entitlement.isPro} onValueChange={(v) => void toggleDevPro(v)} />
-          </View>
+          )}
         </View>
 
         {/* 3. Theme Templates: Orange, Grey, Pink */}
@@ -503,6 +511,57 @@ export default function SettingsScreen() {
             Export Records as CSV
           </Text>
         </Pressable>
+
+        {/* 6. About Us (Public Legal & Support Pages) */}
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}
+        >
+          <View style={styles.rowHeader}>
+            <Info size={18} color={theme.colors.accent} />
+            <Text style={{ fontSize: 15, fontWeight: '800', color: theme.colors.textPrimary }}>
+              About Us
+            </Text>
+          </View>
+
+          <Pressable
+            onPress={() => router.push('/privacy')}
+            style={[
+              styles.ledgerRow,
+              { backgroundColor: theme.colors.surfaceMuted, borderRadius: theme.radii.input },
+            ]}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <ShieldCheck size={16} color={theme.colors.accent} />
+              <Text style={{ fontWeight: '700', color: theme.colors.textPrimary }}>
+                Privacy Policy
+              </Text>
+            </View>
+            <ChevronRight size={16} color={theme.colors.textMuted} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => router.push('/support')}
+            style={[
+              styles.ledgerRow,
+              { backgroundColor: theme.colors.surfaceMuted, borderRadius: theme.radii.input },
+            ]}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <HelpCircle size={16} color={theme.colors.accent} />
+              <Text style={{ fontWeight: '700', color: theme.colors.textPrimary }}>
+                Help & Support (Data Deletion)
+              </Text>
+            </View>
+            <ChevronRight size={16} color={theme.colors.textMuted} />
+          </Pressable>
+        </View>
 
         <Text
           style={{

@@ -20,13 +20,25 @@ npm test
 npm start
 ```
 
-## Connecting Google Sign-In & NeonDB
+## Cloudflare Pages Deployment (Root `/`)
+- **Build command:** `npm install --legacy-peer-deps && npm run build:web`
+- **Build output directory:** `dist`
+- **SPA Routing:** Included in `public/_redirects` (`/* /index.html 200`) so `/privacy`, `/support`, `/auth-modal`, and all app routes work directly.
+
+## GitHub Pages Deployment (Subpath `/litespend`)
+```powershell
+$env:EXPO_PUBLIC_BASE_URL="/litespend"
+npm run build:web
+```
+
+## Connecting Google Sign-In, NeonDB & Gemini 2.5 Flash Backend
 1. Create a **NeonDB** database and run `neon/migrations/001_litespend_neon.sql`.
 2. Deploy the `api/` serverless endpoints (e.g., to Vercel) with environment secrets:
    - `NEON_DATABASE_URL`
    - `AUTH_SECRET` (random 32+ char string)
    - `GOOGLE_CLIENT_ID`
-   - `GEMINI_API_KEY` (for AI Voice parsing)
+   - `GEMINI_API_KEY` (server-side only for `/api/voice-parse`)
+   - `ALLOWED_ORIGINS` (comma-separated frontend origins)
 3. Copy `.env.example` to `.env` and set:
    - `EXPO_PUBLIC_NEON_API_URL`
    - `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` (plus iOS/Android client IDs if building native)

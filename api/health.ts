@@ -1,10 +1,11 @@
-import { API_CORS_HEADERS, getNeonSql } from './_lib/neon';
+import { getCorsHeaders, getNeonSql } from './_lib/neon';
 
-export async function OPTIONS() {
-  return new Response('ok', { headers: API_CORS_HEADERS });
+export async function OPTIONS(req: Request) {
+  return new Response('ok', { headers: getCorsHeaders(req) });
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const headers = getCorsHeaders(req);
   try {
     const sql = getNeonSql();
     const tables = (await sql`
@@ -17,12 +18,12 @@ export async function GET() {
         tableCount: tables.length,
         tables: tables.map((r) => r.tablename),
       }),
-      { status: 200, headers: API_CORS_HEADERS }
+      { status: 200, headers }
     );
   } catch (err) {
     return new Response(
       JSON.stringify({ ok: false, error: err instanceof Error ? err.message : 'DB error' }),
-      { status: 500, headers: API_CORS_HEADERS }
+      { status: 500, headers }
     );
   }
 }

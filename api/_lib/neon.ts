@@ -23,7 +23,10 @@ function getAuthSecret(): string {
   return secret;
 }
 
-export function signSessionToken(claims: Omit<SessionClaims, 'exp'>, ttlSeconds = 60 * 60 * 24 * 30): string {
+export function signSessionToken(
+  claims: Omit<SessionClaims, 'exp'>,
+  ttlSeconds = 60 * 60 * 24 * 30
+): string {
   const payload: SessionClaims = {
     ...claims,
     exp: Math.floor(Date.now() / 1000) + ttlSeconds,
@@ -40,8 +43,14 @@ export function verifySessionToken(token: string): SessionClaims | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
+  let secret: string;
+  try {
+    secret = getAuthSecret();
+  } catch {
+    return null;
+  }
   const expected = crypto
-    .createHmac('sha256', getAuthSecret())
+    .createHmac('sha256', secret)
     .update(encoded)
     .digest('base64url');
 
@@ -68,9 +77,33 @@ export function extractBearerToken(req: Request): string | null {
   return auth.slice(7).trim();
 }
 
+export function getCorsHeaders(req?: Request): Record<string, string> {
+  const allowedList = (process.env.ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+  const requestOrigin = req?.headers.get('origin') ?? '';
+  let allowOrigin = '*';
+  if (allowedList.length > 0) {
+    allowOrigin = allowedList.includes(requestOrigin) ? requestOrigin : allowedList[0];
+  } else if (requestOrigin) {
+    allowOrigin = requestOrigin;
+  }
+
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Headers': 'authorization, content-type',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Type': 'application/json',
+  };
+}
+
 export const API_CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, content-type',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'X-Content-Type-Options': 'nosniff',
   'Content-Type': 'application/json',
 };

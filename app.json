@@ -32,9 +32,6 @@
       "bundler": "metro",
       "output": "single"
     },
-    "experiments": {
-      "baseUrl": "/litespend"
-    },
     "plugins": [
       "expo-router",
       "expo-sqlite",

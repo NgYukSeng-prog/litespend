@@ -1,32 +1,83 @@
 /**
- * Subscription & Entitlement Service (RevenueCat-ready + Dev Pro Toggle)
+ * Subscription & Entitlement Service (RevenueCat-ready + Gated Dev Pro Toggle)
  *
- * Allows testing Free vs. Pro flows (especially the flagship AI Voice Batch Logger)
- * immediately in Settings without App Store / Play Store credentials.
+ * - Dev Pro Toggle is ONLY enabled when `NODE_ENV !== 'production'` or `EXPO_PUBLIC_ENABLE_DEV_PRO === 'true'`.
+ * - Free users also receive 5 AI Voice trial parses (enforced server-side in NeonDB).
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getStoredAuthSession } from './authSessionStorage';
 
 const STORAGE_KEY_DEV_PRO = '@litespend/dev_pro_enabled';
+const STORAGE_KEY_LOCAL_TRIAL_USED = '@litespend/local_voice_trial_used';
+export const FREE_VOICE_TRIAL_MAX = 5;
 
 export interface EntitlementState {
   isPro: boolean;
-  source: 'dev_toggle' | 'revenuecat' | 'free';
+  source: 'dev_toggle' | 'revenuecat' | 'neondb_pro' | 'free';
   planLabel: string;
+  devToggleAllowed: boolean;
+  trialUsed: number;
+  trialRemaining: number;
+}
+
+export function isDevProToggleAllowed(): boolean {
+  const isProd = process.env.NODE_ENV === 'production';
+  const explicitFlag = process.env.EXPO_PUBLIC_ENABLE_DEV_PRO === 'true';
+  return !isProd || explicitFlag;
+}
+
+export async function getLocalTrialUsedCount(): Promise<number> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY_LOCAL_TRIAL_USED);
+    const parsed = Number(raw ?? 0);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function incrementLocalTrialUsedCount(): Promise<number> {
+  const next = (await getLocalTrialUsedCount()) + 1;
+  await AsyncStorage.setItem(STORAGE_KEY_LOCAL_TRIAL_USED, String(next));
+  return next;
 }
 
 export async function getEntitlementState(): Promise<EntitlementState> {
-  try {
-    const devPro = await AsyncStorage.getItem(STORAGE_KEY_DEV_PRO);
-    if (devPro === 'true') {
-      return {
-        isPro: true,
-        source: 'dev_toggle',
-        planLabel: 'LiteSpend Pro (Dev Toggle)',
-      };
+  const devToggleAllowed = isDevProToggleAllowed();
+  const session = await getStoredAuthSession();
+  const localTrialUsed = await getLocalTrialUsedCount();
+  const serverTrialUsed = session?.user.voice_trial_used_count ?? 0;
+  const trialUsed = Math.max(localTrialUsed, serverTrialUsed);
+  const trialRemaining = Math.max(0, FREE_VOICE_TRIAL_MAX - trialUsed);
+
+  if (devToggleAllowed) {
+    try {
+      const devPro = await AsyncStorage.getItem(STORAGE_KEY_DEV_PRO);
+      if (devPro === 'true') {
+        return {
+          isPro: true,
+          source: 'dev_toggle',
+          planLabel: 'LiteSpend Pro (Dev)',
+          devToggleAllowed,
+          trialUsed,
+          trialRemaining,
+        };
+      }
+    } catch {
+      // Ignore storage error
     }
-  } catch {
-    // Fallback to free
+  }
+
+  if (session?.user.is_pro) {
+    return {
+      isPro: true,
+      source: 'neondb_pro',
+      planLabel: 'LiteSpend Pro',
+      devToggleAllowed,
+      trialUsed,
+      trialRemaining,
+    };
   }
 
   // RevenueCat SDK hook point:
@@ -36,10 +87,16 @@ export async function getEntitlementState(): Promise<EntitlementState> {
     isPro: false,
     source: 'free',
     planLabel: 'LiteSpend Free',
+    devToggleAllowed,
+    trialUsed,
+    trialRemaining,
   };
 }
 
 export async function setDevProEnabled(enabled: boolean): Promise<EntitlementState> {
+  if (!isDevProToggleAllowed()) {
+    return getEntitlementState();
+  }
   await AsyncStorage.setItem(STORAGE_KEY_DEV_PRO, enabled ? 'true' : 'false');
   return getEntitlementState();
 }

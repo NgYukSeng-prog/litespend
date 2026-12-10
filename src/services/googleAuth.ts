@@ -8,71 +8,38 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
 import type { AvatarId } from '../types/domain';
+import {
+  clearAuthSession,
+  getGoogleOAuthConfig,
+  getStoredAuthSession,
+  getStoredAvatarId,
+  loadCustomApiUrl,
+  LOCAL_USERS_KEY,
+  saveAuthSession,
+  saveStoredAvatarId,
+  setCustomApiUrl,
+  type AuthSession,
+  type GoogleNeonUser,
+} from './authSessionStorage';
+
+export {
+  clearAuthSession,
+  DEFAULT_GOOGLE_WEB_CLIENT_ID,
+  getGoogleOAuthConfig,
+  getStoredAuthSession,
+  getStoredAvatarId,
+  loadCustomApiUrl,
+  saveAuthSession,
+  saveStoredAvatarId,
+  setCustomApiUrl,
+  type AuthSession,
+  type GoogleNeonUser,
+} from './authSessionStorage';
 
 WebBrowser.maybeCompleteAuthSession();
-
-const AUTH_STORAGE_KEY = '@litespend/google_neon_session_v1';
-const CUSTOM_API_URL_KEY = '@litespend/custom_neon_api_url';
-const LOCAL_AVATAR_KEY = '@litespend/local_avatar_id';
-const LOCAL_USERS_KEY = '@litespend/local_accounts_v1';
-
-export interface GoogleNeonUser {
-  id: string;
-  google_sub: string | null;
-  email: string;
-  name: string;
-  avatar_url: string | null;
-  avatar_id: AvatarId;
-}
-
-export interface AuthSession {
-  token: string;
-  user: GoogleNeonUser;
-  mode: 'neondb' | 'local';
-  signedInAt: number;
-}
-
-let cachedCustomApiUrl: string | null = null;
-
-export const DEFAULT_GOOGLE_WEB_CLIENT_ID =
-  '702170802983-qcs3e2r4q0rhtsdde0e07pk76n8f6ks6.apps.googleusercontent.com';
-
-export function getGoogleOAuthConfig() {
-  const envApi = (process.env.EXPO_PUBLIC_NEON_API_URL ?? '').replace(/\/$/, '');
-  return {
-    webClientId:
-      process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || DEFAULT_GOOGLE_WEB_CLIENT_ID,
-    iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ?? '',
-    androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID ?? '',
-    apiUrl: (cachedCustomApiUrl ?? envApi).replace(/\/$/, ''),
-  };
-}
-
-export async function loadCustomApiUrl(): Promise<string> {
-  try {
-    const saved = await AsyncStorage.getItem(CUSTOM_API_URL_KEY);
-    if (saved) {
-      cachedCustomApiUrl = saved.replace(/\/$/, '');
-      return cachedCustomApiUrl;
-    }
-  } catch {
-    // ignore
-  }
-  return getGoogleOAuthConfig().apiUrl;
-}
-
-export async function setCustomApiUrl(url: string): Promise<string> {
-  const cleaned = url.trim().replace(/\/$/, '');
-  cachedCustomApiUrl = cleaned || null;
-  if (cleaned) {
-    await AsyncStorage.setItem(CUSTOM_API_URL_KEY, cleaned);
-  } else {
-    await AsyncStorage.removeItem(CUSTOM_API_URL_KEY);
-  }
-  return cleaned;
-}
 
 export function isGoogleAuthConfigured(): boolean {
   const cfg = getGoogleOAuthConfig();
@@ -81,46 +48,6 @@ export function isGoogleAuthConfigured(): boolean {
 
 export function isNeonApiConfigured(): boolean {
   return Boolean(getGoogleOAuthConfig().apiUrl);
-}
-
-export async function getStoredAvatarId(): Promise<AvatarId> {
-  try {
-    const val = await AsyncStorage.getItem(LOCAL_AVATAR_KEY);
-    if (val) return val as AvatarId;
-  } catch {
-    // ignore
-  }
-  return 'shiba';
-}
-
-export async function saveStoredAvatarId(avatarId: AvatarId): Promise<void> {
-  await AsyncStorage.setItem(LOCAL_AVATAR_KEY, avatarId);
-}
-
-export async function getStoredAuthSession(): Promise<AuthSession | null> {
-  try {
-    await loadCustomApiUrl();
-    const raw = await AsyncStorage.getItem(AUTH_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as AuthSession;
-    if (parsed.user && !parsed.user.avatar_id) {
-      parsed.user.avatar_id = await getStoredAvatarId();
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-export async function saveAuthSession(session: AuthSession): Promise<void> {
-  await AsyncStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
-  if (session.user.avatar_id) {
-    await saveStoredAvatarId(session.user.avatar_id);
-  }
-}
-
-export async function clearAuthSession(): Promise<void> {
-  await AsyncStorage.removeItem(AUTH_STORAGE_KEY);
 }
 
 export async function testNeonBackendHealth(urlOverride?: string): Promise<{
@@ -157,9 +84,26 @@ export async function testNeonBackendHealth(urlOverride?: string): Promise<{
   }
 }
 
+async function hashLocalPassword(password: string, existingSalt?: string): Promise<string> {
+  const salt = existingSalt ?? Crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+  const digest = await Crypto.digestStringAsync(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    `${salt}:${password}`
+  );
+  return `${salt}:${digest}`;
+}
+
+async function verifyLocalPassword(password: string, stored: string): Promise<boolean> {
+  const [salt, expectedDigest] = stored.split(':');
+  if (!salt || !expectedDigest) return false;
+  const computed = await hashLocalPassword(password, salt);
+  return computed === stored;
+}
+
 /**
  * Register or sign in with Email + Password.
- * Connects to NeonDB `/api/auth/email` when API URL is configured; otherwise uses local device account storage.
+ * Connects to NeonDB `/api/auth/email` when API URL is configured; otherwise uses local device account storage
+ * with salted SHA-256 password hashing (never storing plaintext passwords).
  */
 export async function authenticateWithEmail(params: {
   mode: 'login' | 'register';
@@ -204,7 +148,7 @@ export async function authenticateWithEmail(params: {
     return session;
   }
 
-  // Local device account fallback (works out-of-the-box on GitHub Pages & offline)
+  // Local device account fallback (works out-of-the-box on static hosts & offline)
   if (!email || !email.includes('@')) {
     throw new Error('Please enter a valid email address.');
   }
@@ -215,7 +159,7 @@ export async function authenticateWithEmail(params: {
   const rawUsers = await AsyncStorage.getItem(LOCAL_USERS_KEY);
   const usersMap = (rawUsers ? JSON.parse(rawUsers) : {}) as Record<
     string,
-    { id: string; email: string; name: string; password: string; avatar_id: AvatarId }
+    { id: string; email: string; name: string; passwordHash?: string; password?: string; avatar_id: AvatarId }
   >;
 
   if (params.mode === 'register') {
@@ -223,11 +167,12 @@ export async function authenticateWithEmail(params: {
       throw new Error('An account with this email already exists on this device. Please sign in.');
     }
     const avatarId = params.avatarId ?? (await getStoredAvatarId());
+    const passwordHash = await hashLocalPassword(params.password);
     const userRecord = {
       id: `local_${Date.now().toString(36)}`,
       email,
       name: params.name?.trim() || email.split('@')[0],
-      password: params.password,
+      passwordHash,
       avatar_id: avatarId,
     };
     usersMap[email] = userRecord;
@@ -242,6 +187,8 @@ export async function authenticateWithEmail(params: {
         name: userRecord.name,
         avatar_url: null,
         avatar_id: userRecord.avatar_id,
+        is_pro: false,
+        voice_trial_used_count: 0,
       },
       mode: 'local',
       signedInAt: Date.now(),
@@ -251,8 +198,22 @@ export async function authenticateWithEmail(params: {
   }
 
   const existing = usersMap[email];
-  if (!existing || existing.password !== params.password) {
+  if (!existing) {
     throw new Error('Invalid email or password.');
+  }
+  const matches = existing.passwordHash
+    ? await verifyLocalPassword(params.password, existing.passwordHash)
+    : existing.password === params.password;
+  if (!matches) {
+    throw new Error('Invalid email or password.');
+  }
+
+  // Upgrade any legacy local entry to salted hash transparently
+  if (!existing.passwordHash && existing.password) {
+    existing.passwordHash = await hashLocalPassword(params.password);
+    delete existing.password;
+    usersMap[email] = existing;
+    await AsyncStorage.setItem(LOCAL_USERS_KEY, JSON.stringify(usersMap));
   }
 
   const session: AuthSession = {
@@ -264,6 +225,8 @@ export async function authenticateWithEmail(params: {
       name: existing.name,
       avatar_url: null,
       avatar_id: existing.avatar_id ?? 'shiba',
+      is_pro: false,
+      voice_trial_used_count: 0,
     },
     mode: 'local',
     signedInAt: Date.now(),

@@ -9,6 +9,10 @@ create table if not exists public.users (
   avatar_url text,
   avatar_id text not null default 'shiba',
   password_hash text,
+  is_pro boolean not null default false,
+  voice_trial_used_count integer not null default 0,
+  voice_daily_used_count integer not null default 0,
+  voice_daily_date text,
   created_at bigint not null,
   last_login_at bigint not null
 );

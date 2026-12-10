@@ -15,8 +15,12 @@ function RootNavigator() {
 
   useEffect(() => {
     if (!isReady) return;
-    const inOnboarding = segments[0] === 'onboarding';
-    if (!hasCompletedOnboarding && !inOnboarding) {
+    const rootSegment = segments[0];
+    const isPublicOrOnboarding =
+      rootSegment === 'onboarding' ||
+      rootSegment === 'privacy' ||
+      rootSegment === 'support';
+    if (!hasCompletedOnboarding && !isPublicOrOnboarding) {
       router.replace('/onboarding');
     }
   }, [isReady, hasCompletedOnboarding, segments, router]);
@@ -63,6 +67,8 @@ function RootNavigator() {
           name="auth-modal"
           options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
         />
+        <Stack.Screen name="privacy" />
+        <Stack.Screen name="support" />
       </Stack>
     </>
   );

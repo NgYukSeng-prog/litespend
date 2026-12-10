@@ -75,9 +75,9 @@ export default function AuthModal() {
 
   const webRedirectUri =
     Platform.OS === 'web' && typeof window !== 'undefined'
-      ? window.location.hostname === 'ngyukseng-prog.github.io'
-        ? 'https://ngyukseng-prog.github.io/litespend/auth-modal'
-        : window.location.origin
+      ? window.location.pathname.startsWith('/litespend')
+        ? `${window.location.origin}/litespend/auth-modal`
+        : `${window.location.origin}/auth-modal`
       : undefined;
 
   const [request, response, promptAsync] = Google.useAuthRequest({

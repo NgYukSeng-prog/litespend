@@ -6,7 +6,7 @@
  */
 
 import crypto from 'node:crypto';
-import { API_CORS_HEADERS, getNeonSql, signSessionToken } from '../_lib/neon';
+import { getCorsHeaders, getNeonSql, signSessionToken } from '../_lib/neon';
 
 interface EmailAuthRequest {
   mode: 'login' | 'register';
@@ -30,11 +30,12 @@ function verifyPassword(password: string, stored: string): boolean {
   return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
 }
 
-export async function OPTIONS() {
-  return new Response('ok', { headers: API_CORS_HEADERS });
+export async function OPTIONS(req: Request) {
+  return new Response('ok', { headers: getCorsHeaders(req) });
 }
 
 export async function POST(req: Request) {
+  const headers = getCorsHeaders(req);
   try {
     const body = (await req.json()) as EmailAuthRequest;
     const email = body.email?.trim().toLowerCase();
@@ -43,13 +44,13 @@ export async function POST(req: Request) {
     if (!email || !email.includes('@')) {
       return new Response(JSON.stringify({ error: 'Please enter a valid email address.' }), {
         status: 400,
-        headers: API_CORS_HEADERS,
+        headers,
       });
     }
     if (password.length < 6) {
       return new Response(
         JSON.stringify({ error: 'Password must be at least 6 characters.' }),
-        { status: 400, headers: API_CORS_HEADERS }
+        { status: 400, headers }
       );
     }
 
@@ -64,7 +65,7 @@ export async function POST(req: Request) {
       if (existing.length > 0) {
         return new Response(
           JSON.stringify({ error: 'An account with this email already exists. Please sign in.' }),
-          { status: 409, headers: API_CORS_HEADERS }
+          { status: 409, headers }
         );
       }
 
@@ -74,22 +75,22 @@ export async function POST(req: Request) {
       const pwHash = hashPassword(password);
 
       const rows = (await sql`
-        INSERT INTO public.users (id, google_sub, email, name, avatar_url, avatar_id, password_hash, created_at, last_login_at)
-        VALUES (${id}, NULL, ${email}, ${name}, NULL, ${avatarId}, ${pwHash}, ${now}, ${now})
-        RETURNING id, google_sub, email, name, avatar_url, avatar_id
+        INSERT INTO public.users (id, google_sub, email, name, avatar_url, avatar_id, password_hash, is_pro, voice_trial_used_count, voice_daily_used_count, created_at, last_login_at)
+        VALUES (${id}, NULL, ${email}, ${name}, NULL, ${avatarId}, ${pwHash}, false, 0, 0, ${now}, ${now})
+        RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
       `) as Array<Record<string, unknown>>;
 
       const user = rows[0];
       const token = signSessionToken({ userId: String(user.id), email });
       return new Response(JSON.stringify({ token, user }), {
         status: 200,
-        headers: API_CORS_HEADERS,
+        headers,
       });
     }
 
     // Login mode
     const rows = (await sql`
-      SELECT id, google_sub, email, name, avatar_url, avatar_id, password_hash
+      SELECT id, google_sub, email, name, avatar_url, avatar_id, password_hash, is_pro, voice_trial_used_count
       FROM public.users
       WHERE lower(email) = ${email}
       LIMIT 1
@@ -101,13 +102,15 @@ export async function POST(req: Request) {
       avatar_url: string | null;
       avatar_id: string;
       password_hash: string | null;
+      is_pro: boolean;
+      voice_trial_used_count: number;
     }>;
 
     const found = rows[0];
     if (!found || !found.password_hash || !verifyPassword(password, found.password_hash)) {
       return new Response(JSON.stringify({ error: 'Invalid email or password.' }), {
         status: 401,
-        headers: API_CORS_HEADERS,
+        headers,
       });
     }
 
@@ -124,14 +127,16 @@ export async function POST(req: Request) {
           name: found.name,
           avatar_url: found.avatar_url,
           avatar_id: found.avatar_id ?? 'shiba',
+          is_pro: Boolean(found.is_pro),
+          voice_trial_used_count: Number(found.voice_trial_used_count ?? 0),
         },
       }),
-      { status: 200, headers: API_CORS_HEADERS }
+      { status: 200, headers }
     );
   } catch (err) {
     return new Response(
       JSON.stringify({ error: err instanceof Error ? err.message : 'Authentication failed' }),
-      { status: 500, headers: API_CORS_HEADERS }
+      { status: 500, headers }
     );
   }
 }

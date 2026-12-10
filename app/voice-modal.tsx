@@ -37,6 +37,7 @@ import {
   buildDraftItemsFromVoiceResponse,
   draftsToCommitTransactions,
   parseVoiceTransactions,
+  VoiceApiError,
   type DraftTransactionItem,
 } from '../src/features/voice/voiceParser';
 import {
@@ -74,12 +75,14 @@ export default function VoiceModal() {
     categories,
     entitlement,
     toggleDevPro,
+    recordVoiceTrialUse,
     commitBatch,
   } = useAppData();
   const router = useRouter();
 
+  const canUseVoice = entitlement.isPro || entitlement.trialRemaining > 0;
   const [stage, setStage] = useState<ModalStage>(
-    entitlement.isPro ? 'recording' : 'paywall'
+    canUseVoice ? 'recording' : 'paywall'
   );
   const [transcriptInput, setTranscriptInput] = useState('');
   const [originalTranscript, setOriginalTranscript] = useState('');
@@ -275,6 +278,10 @@ export default function VoiceModal() {
         currentDateIso: getTodayIso(),
       });
 
+      if (!entitlement.isPro) {
+        await recordVoiceTrialUse();
+      }
+
       if (response.transactions.length === 0) {
         setStage('recording');
         setStatusError(
@@ -295,6 +302,10 @@ export default function VoiceModal() {
       setDrafts(nextDrafts);
       setStage('confirm');
     } catch (err) {
+      if (err instanceof VoiceApiError && err.code === 'TRIAL_EXHAUSTED') {
+        setStage('paywall');
+        return;
+      }
       setStage('recording');
       setStatusError(
         err instanceof Error ? err.message : 'Unable to parse your voice recording.'
@@ -394,27 +405,42 @@ export default function VoiceModal() {
           </Pressable>
         </View>
 
-        {/* PAYWALL GATE (Free Tier) */}
+        {/* PAYWALL GATE (Free Trial Exhausted) */}
         {stage === 'paywall' && (
           <View style={styles.centerBox}>
             <View style={[styles.micCircle, { backgroundColor: theme.colors.voiceMicBg }]}>
               <Mic size={32} color="#FFFFFF" />
             </View>
             <Text style={[styles.heroTitle, { color: theme.colors.textPrimary }]}>
-              Speak Multiple Expenses in One Go
+              Upgrade to LiteSpend Pro
             </Text>
             <Text style={[styles.heroSub, { color: theme.colors.textSecondary }]}>
-              Pro splits natural speech into clean, editable cards—handling amounts, dates, categories, and self-corrections automatically.
+              You’ve used all 5 free AI Voice parses. Pro unlocks unlimited multi-expense voice splitting, self-corrections, and priority Gemini Flash processing.
             </Text>
-            <Pressable
-              onPress={() => void toggleDevPro(true)}
-              style={[
-                styles.primaryBtn,
-                { backgroundColor: theme.colors.voiceMicBg, borderRadius: theme.radii.button },
-              ]}
-            >
-              <Text style={styles.primaryBtnText}>Activate Pro Mode (Free Trial)</Text>
-            </Pressable>
+            {entitlement.devToggleAllowed ? (
+              <Pressable
+                onPress={() => void toggleDevPro(true)}
+                style={[
+                  styles.primaryBtn,
+                  { backgroundColor: theme.colors.voiceMicBg, borderRadius: theme.radii.button },
+                ]}
+              >
+                <Text style={styles.primaryBtnText}>Enable Pro (Dev Build Only)</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => {
+                  router.back();
+                  router.push('/support');
+                }}
+                style={[
+                  styles.primaryBtn,
+                  { backgroundColor: theme.colors.voiceMicBg, borderRadius: theme.radii.button },
+                ]}
+              >
+                <Text style={styles.primaryBtnText}>Pro Subscriptions Launching Soon</Text>
+              </Pressable>
+            )}
             <Pressable onPress={() => router.back()} style={{ paddingVertical: 10 }}>
               <Text style={{ color: theme.colors.textMuted, fontWeight: '600' }}>Maybe Later</Text>
             </Pressable>
@@ -424,6 +450,18 @@ export default function VoiceModal() {
         {/* VOICE RECORDING STAGE */}
         {stage === 'recording' && (
           <ScrollView contentContainerStyle={styles.recordingBody} keyboardShouldPersistTaps="handled">
+            {!entitlement.isPro && (
+              <View
+                style={[
+                  styles.trialStrip,
+                  { backgroundColor: theme.colors.accentSoft, borderRadius: theme.radii.pill },
+                ]}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.accent }}>
+                  Free AI Voice Trial: {entitlement.trialRemaining} of 5 parses remaining
+                </Text>
+              </View>
+            )}
             {statusError && (
               <View
                 style={[
@@ -848,6 +886,11 @@ const styles = StyleSheet.create({
   heroTitle: { fontSize: 20, fontWeight: '800', textAlign: 'center' },
   heroSub: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
   recordingBody: { paddingHorizontal: 20, paddingBottom: 24, gap: 14 },
+  trialStrip: {
+    alignSelf: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
   errorBox: { flexDirection: 'row', gap: 8, padding: 10, alignItems: 'center' },
   timerText: { textAlign: 'center', fontSize: 15, fontWeight: '700' },
   transcriptBox: {
