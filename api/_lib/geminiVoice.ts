@@ -9,7 +9,7 @@
  *   accountNames[], defaultCurrency, and localDate.
  */
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 export const FIRST_PASS_THINKING_LEVEL = 'MINIMAL';
 export const RETRY_THINKING_LEVEL = 'HIGH';
 
@@ -145,20 +145,12 @@ export function needsAccuracyRetry(parsed: GeminiVoiceResult | null): boolean {
 function buildSystemPrompt(input: CompactVoiceInput): string {
   const cats = input.categoryNames.join(', ') || 'Dining, Coffee & Drinks, Groceries, Transport, Shopping, Bills & Utilities, Other, Salary';
   const accs = input.accountNames.join(', ') || 'Main Wallet';
-  const langLine =
-    input.languageHint && input.languageHint !== 'auto'
-      ? `Language hint: ${input.languageHint}. `
-      : '';
 
-  return `You are LiteSpend's double-entry multilingual voice parser.
-Date: ${input.localDate}. Currency: ${input.defaultCurrency}. ${langLine}
-Categories: ${cats}.
-Accounts: ${accs}.
-Accurately understand English, Chinese (Mandarin/Cantonese, Simplified & Traditional), Bahasa Melayu, and mixed Manglish (including spoken numbers like "five ringgit", "五块", "lima ringgit").
-Return the exact detected speech in original_transcript, and split speech into 1-15+ transactions (expense, income, transfer, reimbursement).
-Handle paired items ("coffee and name card for $2 and $5" -> 2 items), relative dates, and inline self-corrections ("20, actually 25" -> 25).
-merchant_or_note MUST be a concise 1-3 word noun phrase (e.g., "Yogurt", "Hotpot", "Coffee", "Name Card"), NEVER a raw speech fragment with fillers ("um", "so", "is on", "my") or companion tails ("with my girlfriend").
-Always match the closest valid category_name from Categories above; use "Other" only when no category reasonably fits. Match account_name from Accounts above (null if unspoken).`;
+  return `LiteSpend double-entry voice parser. Date: ${input.localDate}. Currency: ${input.defaultCurrency}.
+Categories: ${cats}. Accounts: ${accs}.
+Auto-detect English, Chinese (Simplified/Traditional, Mandarin/Cantonese), Bahasa Melayu, or mixed Manglish (including spoken numbers like "five ringgit", "五块", "lima ringgit").
+Put detected speech in original_transcript. Extract 1-15+ transactions (expense, income, transfer, reimbursement), resolving relative dates & self-corrections ("20, actually 25" -> 25).
+merchant_or_note: concise 1-3 word noun phrase (e.g. "Yogurt", "Hotpot", "Coffee"), no fillers or companion tails. Match closest category_name from Categories ("Other" only if none fit); account_name from Accounts (null if unspoken).`;
 }
 
 async function invokeGeminiPass(params: {

@@ -46,7 +46,7 @@ interface ParseVoiceRequest {
   current_date?: string;
 }
 
-const MAX_AUDIO_BASE64_BYTES = 4 * 1024 * 1024;
+const MAX_AUDIO_BASE64_BYTES = 2 * 1024 * 1024;
 const MAX_TRANSCRIPT_CHARS = 4000;
 
 function getUtcDateIso(): string {
@@ -92,7 +92,7 @@ export async function POST(req: Request) {
     }
     if (rawAudioBase64 && rawAudioBase64.length > MAX_AUDIO_BASE64_BYTES) {
       return new Response(
-        JSON.stringify({ error: 'Audio recording too large. Keep clips under 30 seconds (<= 3 MB).' }),
+        JSON.stringify({ error: 'Audio recording too large. Keep clips under 20 seconds (<= 2 MB).' }),
         { status: 413, headers }
       );
     }

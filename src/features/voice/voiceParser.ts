@@ -659,29 +659,36 @@ export async function parseVoiceTransactions(
         body: compactBody,
       });
 
-      if (res.status === 401 || res.status === 403 || res.status === 429 || res.status === 413) {
+      if (!res.ok) {
         const errJson = (await res.json().catch(() => ({}))) as {
           error?: string;
+          details?: string;
           code?: string;
         };
+        const detailMsg = errJson.details ? ` (${errJson.details.slice(0, 140)})` : '';
         throw new VoiceApiError(
-          errJson.error ?? 'Voice parsing limit reached.',
+          `${errJson.error ?? `Voice API error (HTTP ${res.status})`}${detailMsg}`,
           res.status,
-          errJson.code ?? 'QUOTA_OR_AUTH'
+          errJson.code ?? 'VOICE_API_ERROR'
         );
       }
 
-      if (res.ok) {
-        const json = (await res.json()) as Record<string, unknown> & { quota?: VoiceQuotaInfo };
-        return {
-          response: validateVoiceParseResponse(json),
-          source: 'edge_gemini',
-          quota: json.quota,
-        };
-      }
+      const json = (await res.json()) as Record<string, unknown> & { quota?: VoiceQuotaInfo };
+      return {
+        response: validateVoiceParseResponse(json),
+        source: 'edge_gemini',
+        quota: json.quota,
+      };
     } catch (err) {
       if (err instanceof VoiceApiError) throw err;
-      // Network offline or backend unreachable -> fall through to local instant parser
+      if (input.audioBase64 && !input.transcript?.trim()) {
+        throw new VoiceApiError(
+          'Unable to reach AI Voice server. Check your internet connection and try again.',
+          0,
+          'NETWORK_ERROR'
+        );
+      }
+      // Network offline or backend unreachable with text transcript -> fall through to local instant parser
     }
   }
 

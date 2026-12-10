@@ -39,23 +39,17 @@ import {
   VoiceApiError,
   type DraftTransactionItem,
 } from '../src/features/voice/voiceParser';
+import { isFreeLiveSttSupported } from '../src/features/voice/freeStt';
 import {
-  isFreeLiveSttSupported,
-  isWebAudioRecorderSupported,
-} from '../src/features/voice/freeStt';
+  isWebWavRecorderSupported,
+  startWebWavRecorder,
+  type WavRecorderHandle,
+} from '../src/features/voice/wavRecorder';
 import { VoiceWaveform } from '../src/features/voice/VoiceWaveform';
 import { CategoryIcon } from '../src/components/CategoryIcon';
 import { notify } from '../src/utils/notify';
 
 type ModalStage = 'paywall' | 'recording' | 'parsing' | 'confirm';
-type VoiceLang = 'auto' | 'en-MY' | 'zh-CN' | 'ms-MY';
-
-const VOICE_LANG_OPTIONS: Array<{ id: VoiceLang; label: string }> = [
-  { id: 'auto', label: 'Auto (EN/中/BM)' },
-  { id: 'en-MY', label: 'EN' },
-  { id: 'zh-CN', label: '中文' },
-  { id: 'ms-MY', label: 'BM' },
-];
 
 interface BrowserSpeechRecognition {
   lang: string;
@@ -68,27 +62,6 @@ interface BrowserSpeechRecognition {
   start: () => void;
   stop: () => void;
   abort: () => void;
-}
-
-function getPreferredWebAudioMimeType(): string | undefined {
-  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
-    return undefined;
-  }
-  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
-  return candidates.find((m) => MediaRecorder.isTypeSupported(m));
-}
-
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const base64 = result.includes(',') ? result.split(',')[1] : result;
-      resolve(base64);
-    };
-    reader.onerror = () => reject(new Error('Failed to read recorded audio.'));
-    reader.readAsDataURL(blob);
-  });
 }
 
 const TYPE_LABELS: Record<TransactionType, string> = {
@@ -131,7 +104,6 @@ export default function VoiceModal() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [meterLevel, setMeterLevel] = useState(0.35);
   const [isLiveListening, setIsLiveListening] = useState(false);
-  const [voiceLang, setVoiceLang] = useState<VoiceLang>('auto');
   const [committing, setCommitting] = useState(false);
 
   const audioRecorder = useAudioRecorder({
@@ -144,18 +116,13 @@ export default function VoiceModal() {
   const maxRecordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestTranscriptRef = useRef<string>('');
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const mediaMimeRef = useRef<string>('audio/webm');
+  const wavRecorderRef = useRef<WavRecorderHandle | null>(null);
 
   const freeSttAvailable = isFreeLiveSttSupported();
-  const canUseOnlineMediaRecorder =
+  const canUseOnlineWavRecorder =
     Platform.OS === 'web' &&
     Boolean(authSession?.mode === 'neondb' && backendApiUrl) &&
-    isWebAudioRecorderSupported() &&
-    typeof navigator !== 'undefined' &&
-    Boolean(navigator.mediaDevices?.getUserMedia);
+    isWebWavRecorderSupported();
   const currency = activeLedger?.currency ?? 'USD';
 
   useEffect(() => {
@@ -204,25 +171,10 @@ export default function VoiceModal() {
   };
 
   const releaseWebMediaResources = () => {
-    const mr = mediaRecorderRef.current;
-    if (mr) {
-      mr.ondataavailable = null;
-      mr.onstop = null;
-      mr.onerror = null;
-      if (mr.state !== 'inactive') {
-        try {
-          mr.stop();
-        } catch {
-          // Ignore stop errors
-        }
-      }
-      mediaRecorderRef.current = null;
+    if (wavRecorderRef.current) {
+      wavRecorderRef.current.cancel();
+      wavRecorderRef.current = null;
     }
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
-      mediaStreamRef.current = null;
-    }
-    audioChunksRef.current = [];
   };
 
   const cleanupAllCapture = () => {
@@ -278,51 +230,34 @@ export default function VoiceModal() {
     releaseWebMediaResources();
 
     if (Platform.OS === 'web') {
-      // Primary path: MediaRecorder + Gemini Native Audio (EN / 中文 / BM) when signed in to NeonDB
-      if (canUseOnlineMediaRecorder) {
+      // Primary path: 16kHz Mono WAV Recorder + Gemini Native Audio (auto-detects EN / 中文 / BM / Manglish)
+      if (canUseOnlineWavRecorder) {
         setIsLiveListening(true);
         beginTimer();
-        void navigator.mediaDevices
-          .getUserMedia({ audio: true })
-          .then((stream) => {
-            mediaStreamRef.current = stream;
-            const preferredMime = getPreferredWebAudioMimeType();
-            const recorder = preferredMime
-              ? new MediaRecorder(stream, { mimeType: preferredMime })
-              : new MediaRecorder(stream);
-            mediaMimeRef.current =
-              recorder.mimeType || preferredMime || 'audio/webm';
-            audioChunksRef.current = [];
-
-            recorder.ondataavailable = (ev) => {
-              if (ev.data && ev.data.size > 0) {
-                audioChunksRef.current.push(ev.data);
-              }
-            };
-            recorder.onerror = () => {
-              cleanupAllCapture();
-              setStatusError('Microphone recording error. Please try again.');
-            };
-            recorder.start(250);
-            mediaRecorderRef.current = recorder;
-
-            // Max 30s auto-stop & parse
-            maxRecordTimerRef.current = setTimeout(() => {
-              void stopAndParse();
-            }, 30000);
+        void startWebWavRecorder({
+          onVolume: (lvl) => setMeterLevel(lvl),
+          maxDurationMs: 20000,
+          onMaxDuration: () => {
+            void stopAndParse();
+          },
+        })
+          .then((handle) => {
+            wavRecorderRef.current = handle;
           })
           .catch((err) => {
             cleanupAllCapture();
             const msg =
               err instanceof Error && err.name === 'NotAllowedError'
                 ? 'Microphone permission denied. Allow mic access in browser settings or type below.'
+                : err instanceof Error
+                ? err.message
                 : 'Could not access microphone. Please allow mic permission or type below.';
             setStatusError(msg);
           });
         return;
       }
 
-      // Fallback path: Browser Web Speech API (synchronous .start() inside tap handler for iOS Safari)
+      // Offline / unauthenticated fallback: Browser Web Speech API
       if (freeSttAvailable) {
         try {
           const SpeechRecCtor =
@@ -333,7 +268,7 @@ export default function VoiceModal() {
             /iPad|iPhone|iPod|Safari/i.test(navigator.userAgent) &&
             !/Chrome|CriOS|Edg/i.test(navigator.userAgent);
 
-          rec.lang = voiceLang === 'auto' ? 'en-MY' : voiceLang;
+          rec.lang = 'en-MY';
           rec.continuous = !isIosWebKit;
           rec.interimResults = true;
 
@@ -419,41 +354,20 @@ export default function VoiceModal() {
     let audioBase64: string | undefined;
     let audioMimeType = 'audio/m4a';
 
-    if (Platform.OS === 'web' && mediaRecorderRef.current) {
-      const mr = mediaRecorderRef.current;
-      const recordedBlob = await new Promise<Blob | null>((resolve) => {
-        if (mr.state === 'inactive') {
-          resolve(
-            audioChunksRef.current.length > 0
-              ? new Blob(audioChunksRef.current, { type: mediaMimeRef.current })
-              : null
-          );
-          return;
-        }
-        mr.onstop = () => {
-          resolve(
-            audioChunksRef.current.length > 0
-              ? new Blob(audioChunksRef.current, { type: mediaMimeRef.current })
-              : null
-          );
-        };
-        try {
-          mr.stop();
-        } catch {
-          resolve(null);
-        }
-      });
-
-      const recordedMime = mediaMimeRef.current;
-      releaseWebMediaResources();
-
-      if (recordedBlob && recordedBlob.size > 0) {
-        try {
-          audioBase64 = await blobToBase64(recordedBlob);
-          audioMimeType = recordedMime;
-        } catch {
-          // Proceed with text if audio read fails
-        }
+    if (Platform.OS === 'web' && wavRecorderRef.current) {
+      const activeWav = wavRecorderRef.current;
+      wavRecorderRef.current = null;
+      try {
+        const recorded = await activeWav.stop();
+        audioBase64 = recorded.base64;
+        audioMimeType = recorded.mimeType;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Could not capture audio. Please speak clearly and try again.';
+        setStatusError(msg);
+        return;
       }
     } else if (Platform.OS !== 'web' && recorderState.isRecording) {
       try {
@@ -484,7 +398,6 @@ export default function VoiceModal() {
         audioBase64,
         audioMimeType,
         transcript: spokenText || undefined,
-        languageHint: voiceLang,
         categories,
         accounts,
         defaultCurrency: currency,
@@ -701,42 +614,11 @@ export default function VoiceModal() {
 
             <Text style={[styles.timerText, { color: theme.colors.textPrimary }]}>
               {isLiveListening || recorderState.isRecording
-                ? canUseOnlineMediaRecorder
+                ? canUseOnlineWavRecorder
                   ? `Recording… tap Stop when done (${formatTimer(elapsedSec)})`
                   : `Listening… pause 2s when finished (${formatTimer(elapsedSec)})`
-                : 'Tap Speak and talk naturally'}
+                : 'Tap Speak and talk naturally (EN / 中文 / BM)'}
             </Text>
-
-            {/* Compact Language Selector */}
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
-              {VOICE_LANG_OPTIONS.map((opt) => {
-                const active = voiceLang === opt.id;
-                return (
-                  <Pressable
-                    key={opt.id}
-                    onPress={() => setVoiceLang(opt.id)}
-                    style={{
-                      paddingHorizontal: 10,
-                      paddingVertical: 5,
-                      borderRadius: 999,
-                      borderWidth: 1,
-                      backgroundColor: active ? '#7CC4A8' : theme.colors.surface,
-                      borderColor: active ? '#7CC4A8' : theme.colors.border,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        fontWeight: '700',
-                        color: active ? '#FFFFFF' : theme.colors.textSecondary,
-                      }}
-                    >
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
 
             <TextInput
               value={transcriptInput}
@@ -788,7 +670,7 @@ export default function VoiceModal() {
                 </>
               ) : (
                 <>
-                  {canUseOnlineMediaRecorder && (
+                  {canUseOnlineWavRecorder && (
                     <Pressable
                       onPress={() => void stopAndParse()}
                       style={[
