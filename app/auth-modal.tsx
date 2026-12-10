@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -72,10 +73,18 @@ export default function AuthModal() {
     activeWebClientId || googleCfg.iosClientId || googleCfg.androidClientId
   );
 
+  const webRedirectUri =
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? window.location.hostname === 'ngyukseng-prog.github.io'
+        ? 'https://ngyukseng-prog.github.io/litespend/auth-modal'
+        : window.location.origin
+      : undefined;
+
   const [request, response, promptAsync] = Google.useAuthRequest({
     webClientId: activeWebClientId || 'unconfigured',
     iosClientId: googleCfg.iosClientId || undefined,
     androidClientId: googleCfg.androidClientId || undefined,
+    redirectUri: webRedirectUri,
   });
 
   useEffect(() => {

@@ -36,10 +36,14 @@ export interface AuthSession {
 
 let cachedCustomApiUrl: string | null = null;
 
+export const DEFAULT_GOOGLE_WEB_CLIENT_ID =
+  '702170802983-qcs3e2r4q0rhtsdde0e07pk76n8f6ks6.apps.googleusercontent.com';
+
 export function getGoogleOAuthConfig() {
   const envApi = (process.env.EXPO_PUBLIC_NEON_API_URL ?? '').replace(/\/$/, '');
   return {
-    webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '',
+    webClientId:
+      process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || DEFAULT_GOOGLE_WEB_CLIENT_ID,
     iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ?? '',
     androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID ?? '',
     apiUrl: (cachedCustomApiUrl ?? envApi).replace(/\/$/, ''),
