@@ -28,6 +28,7 @@ import {
 } from '../src/services/googleAuth';
 import { AnimatedAvatar } from '../src/components/AnimatedAvatar';
 import { AvatarPicker } from '../src/components/AvatarPicker';
+import { BrandLogo } from '../src/components/BrandLogo';
 import type { AvatarId } from '../src/types/domain';
 import { notify } from '../src/utils/notify';
 
@@ -165,9 +166,12 @@ export default function AuthModal() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]} edges={['top', 'bottom']}>
       <View style={styles.header}>
-        <Text style={[styles.title, { color: theme.colors.textPrimary }]}>
-          {mode === 'register' ? 'Create Account' : 'Sign In'}
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <BrandLogo size={34} />
+          <Text style={[styles.title, { color: theme.colors.textPrimary }]}>
+            {mode === 'register' ? 'Create Account' : 'Sign In'}
+          </Text>
+        </View>
         <Pressable onPress={() => router.back()} hitSlop={10}>
           <X size={22} color={theme.colors.textPrimary} />
         </Pressable>

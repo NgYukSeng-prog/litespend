@@ -10,13 +10,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as Localization from 'expo-localization';
-import { Check, ChevronRight, Moon, Sparkles, Sun } from 'lucide-react-native';
+import { Check, ChevronRight, Moon, Sun } from 'lucide-react-native';
 import { useTheme } from '../src/theme/ThemeContext';
 import { useAppData } from '../src/state/AppDataContext';
 import { SUPPORTED_CURRENCIES, toMinorUnits } from '../src/domain/accounting/money';
 import type { AccountType, AvatarId, ThemePreset } from '../src/types/domain';
 import { CategoryIcon } from '../src/components/CategoryIcon';
 import { AvatarPicker } from '../src/components/AvatarPicker';
+import { BrandLogo } from '../src/components/BrandLogo';
 
 interface StarterAccountDraft {
   key: string;
@@ -165,17 +166,22 @@ export default function OnboardingScreen() {
       <ScrollView contentContainerStyle={styles.scroll}>
         {step === 0 && (
           <View style={styles.stepBox}>
-            <View style={[styles.badge, { backgroundColor: theme.colors.accentSoft }]}>
-              <Sparkles size={14} color={theme.colors.accent} />
-              <Text style={[styles.badgeText, { color: theme.colors.accent }]}>
-                LiteSpend by LiteWork Group
-              </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <BrandLogo size={60} />
+              <View>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.accent }}>
+                  LiteSpend by LiteWork Group
+                </Text>
+                <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
+                  Simple · Ad-free · Voice-ready
+                </Text>
+              </View>
             </View>
             <Text style={[styles.title, { color: theme.colors.textPrimary }]}>
-              Heavy tracking, made lite.
+              Money tracking, made simple.
             </Text>
             <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>
-              Pick your primary currency. You can add multi-currency ledgers and custom exchange rates anytime.
+              Choose your main currency to get started.
             </Text>
 
             <View style={styles.currencyGrid}>
@@ -221,10 +227,10 @@ export default function OnboardingScreen() {
         {step === 1 && (
           <View style={styles.stepBox}>
             <Text style={[styles.title, { color: theme.colors.textPrimary }]}>
-              Set up starter accounts
+              Your wallets
             </Text>
             <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>
-              Toggle the wallets you use. Credit cards automatically track per-card billing cycles.
+              Pick which wallets you want to track. You can adjust balances anytime.
             </Text>
 
             <View style={{ gap: 12 }}>

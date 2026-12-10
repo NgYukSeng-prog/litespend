@@ -2,8 +2,9 @@ import React from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, HelpCircle, Mail, Trash2 } from 'lucide-react-native';
+import { ArrowLeft, Mail, Trash2 } from 'lucide-react-native';
 import { useTheme } from '../src/theme/ThemeContext';
+import { BrandLogo } from '../src/components/BrandLogo';
 
 const SUPPORT_EMAIL = 'group.litework@gmail.com';
 
@@ -72,7 +73,7 @@ export default function SupportScreen() {
           ]}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <HelpCircle size={24} color={theme.colors.accent} />
+            <BrandLogo size={40} />
             <Text style={[styles.title, { color: theme.colors.textPrimary }]}>
               LiteWork Group Support
             </Text>

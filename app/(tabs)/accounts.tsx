@@ -93,9 +93,9 @@ export default function AccountsScreen() {
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <View style={styles.headerRow}>
           <View>
-            <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Accounts</Text>
+            <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Wallets</Text>
             <Text style={{ fontSize: 13, color: theme.colors.textMuted }}>
-              {activeLedger?.name ?? 'Personal'} Ledger · {accounts.length} wallets
+              {activeLedger?.name ?? 'Personal'} · {accounts.length} wallet{accounts.length === 1 ? '' : 's'}
             </Text>
           </View>
           <Pressable
@@ -107,7 +107,7 @@ export default function AccountsScreen() {
           >
             <Plus size={16} color={theme.colors.accentText} />
             <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.accentText }}>
-              New Account
+              Add Wallet
             </Text>
           </Pressable>
         </View>

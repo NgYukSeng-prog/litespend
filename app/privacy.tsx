@@ -2,8 +2,9 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, ShieldCheck } from 'lucide-react-native';
+import { ArrowLeft } from 'lucide-react-native';
 import { useTheme } from '../src/theme/ThemeContext';
+import { BrandLogo } from '../src/components/BrandLogo';
 
 const SECTIONS = [
   {
@@ -62,7 +63,7 @@ export default function PrivacyPolicyScreen() {
             },
           ]}
         >
-          <ShieldCheck size={28} color={theme.colors.accent} />
+          <BrandLogo size={48} />
           <Text style={[styles.title, { color: theme.colors.textPrimary }]}>
             LiteSpend Privacy Policy
           </Text>

@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Filter } from 'lucide-react-native';
+import { ChevronDown, ChevronUp, Filter } from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
 import { useAppData } from '../../src/state/AppDataContext';
 import {
@@ -40,6 +40,7 @@ export default function AnalyticsScreen() {
   const [customEnd, setCustomEnd] = useState(todayIso);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
   const creditCards = useMemo(
     () => accounts.filter((a) => a.type === 'credit_card'),
@@ -104,13 +105,13 @@ export default function AnalyticsScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <View>
-          <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Analytics</Text>
+          <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Spending</Text>
           <Text style={{ fontSize: 13, color: theme.colors.textMuted }}>
-            {report.startDateIso} → {report.endDateIso} · {report.filteredTransactions.length} posted items
+            {report.startDateIso} → {report.endDateIso} · {report.filteredTransactions.length} records
           </Text>
         </View>
 
-        {/* Mandatory Filter Bar: Tenure, Account/Card, Ledger, #Tags */}
+        {/* Clean Period Bar + Collapsible Extra Filters */}
         <View
           style={[
             styles.card,
@@ -121,13 +122,6 @@ export default function AnalyticsScreen() {
             },
           ]}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Filter size={15} color={theme.colors.accent} />
-            <Text style={{ fontSize: 13, fontWeight: '800', color: theme.colors.textPrimary }}>
-              Filters
-            </Text>
-          </View>
-
           {/* 1. Date Range Preset */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {RANGE_PRESETS.map((p) => {
@@ -157,6 +151,23 @@ export default function AnalyticsScreen() {
               );
             })}
           </ScrollView>
+
+          <Pressable
+            onPress={() => setShowAdvancedFilters((v) => !v)}
+            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Filter size={13} color={theme.colors.accent} />
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textSecondary }}>
+                Filter by wallet, card, or #tag
+              </Text>
+            </View>
+            {showAdvancedFilters ? (
+              <ChevronUp size={15} color={theme.colors.textMuted} />
+            ) : (
+              <ChevronDown size={15} color={theme.colors.textMuted} />
+            )}
+          </Pressable>
 
           {/* Custom Date Range Inputs */}
           {rangePreset === 'custom' && (
@@ -223,7 +234,7 @@ export default function AnalyticsScreen() {
           )}
 
           {/* 2. Specific Account / All Accounts */}
-          {rangePreset !== 'credit_card_cycle' && (
+          {showAdvancedFilters && rangePreset !== 'credit_card_cycle' && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               <Pressable
                 onPress={() => setSelectedAccountId(null)}
@@ -244,7 +255,7 @@ export default function AnalyticsScreen() {
                       selectedAccountId === null ? theme.colors.background : theme.colors.textPrimary,
                   }}
                 >
-                  All Accounts
+                  All Wallets
                 </Text>
               </Pressable>
               {accounts.map((acc) => {
@@ -277,7 +288,8 @@ export default function AnalyticsScreen() {
           )}
 
           {/* 3. Ledger & #Tags */}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          {showAdvancedFilters && (ledgers.length > 1 || allTags.length > 0) && (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {ledgers.length > 1 &&
               ledgers.map((l) => (
                 <Pressable
@@ -329,7 +341,8 @@ export default function AnalyticsScreen() {
                 </Pressable>
               );
             })}
-          </View>
+            </View>
+          )}
         </View>
 
         {/* Summary Strip */}

@@ -8,17 +8,14 @@ import {
   PieChart,
   Plus,
   Settings,
-  Sparkles,
   Wallet,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useTheme } from '../../src/theme/ThemeContext';
-import { useAppData } from '../../src/state/AppDataContext';
 import { UndoToastBanner } from '../../src/components/UndoToastBanner';
 
 export default function TabsLayout() {
   const { theme } = useTheme();
-  const { entitlement } = useAppData();
   const router = useRouter();
 
   const openManualAdd = () => {
@@ -62,21 +59,21 @@ export default function TabsLayout() {
         <Tabs.Screen
           name="accounts"
           options={{
-            title: 'Accounts',
+            title: 'Wallets',
             tabBarIcon: ({ color, size }) => <Wallet size={size} color={color} />,
           }}
         />
         <Tabs.Screen
           name="analytics"
           options={{
-            title: 'Analytics',
+            title: 'Spending',
             tabBarIcon: ({ color, size }) => <BarChart3 size={size} color={color} />,
           }}
         />
         <Tabs.Screen
           name="budgets"
           options={{
-            title: 'Budgets',
+            title: 'Limits',
             tabBarIcon: ({ color, size }) => <PieChart size={size} color={color} />,
           }}
         />
@@ -89,7 +86,7 @@ export default function TabsLayout() {
         />
       </Tabs>
 
-      {/* Thumb-friendly Floating Action Cluster: Manual (+) & AI Voice Batch Logger (Mic) */}
+      {/* Compact Floating Quick Actions */}
       <View pointerEvents="box-none" style={styles.fabCluster}>
         <Pressable
           onPress={openManualAdd}
@@ -103,7 +100,7 @@ export default function TabsLayout() {
             },
           ]}
         >
-          <Plus size={22} color={theme.colors.textPrimary} />
+          <Plus size={20} color={theme.colors.textPrimary} />
         </Pressable>
 
         <Pressable
@@ -117,16 +114,10 @@ export default function TabsLayout() {
             },
           ]}
         >
-          <Mic size={22} color={theme.colors.voiceMicIcon} />
+          <Mic size={20} color={theme.colors.voiceMicIcon} />
           <Text style={[styles.fabVoiceLabel, { color: theme.colors.voiceMicIcon }]}>
-            Voice
+            Speak
           </Text>
-          {!entitlement.isPro && (
-            <View style={styles.proPill}>
-              <Sparkles size={10} color="#FDE047" />
-              <Text style={styles.proPillText}>PRO</Text>
-            </View>
-          )}
         </Pressable>
       </View>
 

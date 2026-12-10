@@ -6,18 +6,18 @@ import {
   Text,
   View,
 } from 'react-native';
-import { confirmAction } from '../../src/utils/notify';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
-  BookOpen,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Mic,
+  Plus,
   RefreshCcw,
   Trash2,
 } from 'lucide-react-native';
@@ -29,9 +29,12 @@ import {
   summarizeTransactions,
 } from '../../src/domain/accounting/ledgerEngine';
 import { computeCashFlowForecast } from '../../src/domain/accounting/forecastEngine';
+import { addDaysIso } from '../../src/domain/accounting/creditCardCycle';
 import { getTodayIso } from '../../src/utils/id';
+import { confirmAction } from '../../src/utils/notify';
 import { CategoryIcon } from '../../src/components/CategoryIcon';
 import { AnimatedAvatar } from '../../src/components/AnimatedAvatar';
+import { BrandLogo } from '../../src/components/BrandLogo';
 
 export default function HomeScreen() {
   const { theme } = useTheme();
@@ -50,10 +53,11 @@ export default function HomeScreen() {
   } = useAppData();
   const router = useRouter();
 
-  const [upcomingExpanded, setUpcomingExpanded] = useState(true);
+  const [upcomingExpanded, setUpcomingExpanded] = useState(false);
   const [ledgerPickerOpen, setLedgerPickerOpen] = useState(false);
 
   const todayIso = getTodayIso();
+  const yesterdayIso = addDaysIso(todayIso, -1);
   const currency = activeLedger?.currency ?? 'USD';
 
   const netWorth = useMemo(() => computeNetWorthSummary(accounts), [accounts]);
@@ -90,8 +94,14 @@ export default function HomeScreen() {
     [transactions]
   );
 
+  const formatFriendlyDate = (iso: string) => {
+    if (iso === todayIso) return 'Today';
+    if (iso === yesterdayIso) return 'Yesterday';
+    return iso;
+  };
+
   const confirmDelete = (id: string, label: string) => {
-    confirmAction('Delete Transaction', `Remove "${label}" and reverse its balance impact?`, () => {
+    confirmAction('Delete Record', `Remove "${label}" and update your balance?`, () => {
       void deleteTransaction(id);
     });
   };
@@ -99,47 +109,49 @@ export default function HomeScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* Header + Multi-Ledger Switcher */}
+        {/* Clean Brand Header + User Avatar */}
         <View style={styles.headerRow}>
-          <View>
-            <Text style={[styles.brandEyebrow, { color: theme.colors.textMuted }]}>
-              LITESPEND
-            </Text>
-            <Pressable
-              onPress={() => setLedgerPickerOpen((v) => !v)}
-              style={styles.ledgerTrigger}
-            >
-              <BookOpen size={18} color={theme.colors.accent} />
-              <Text style={[styles.ledgerName, { color: theme.colors.textPrimary }]}>
-                {activeLedger?.name ?? 'Personal'}
+          <View style={styles.brandLeft}>
+            <BrandLogo size={38} />
+            <View>
+              <Text style={[styles.brandTitle, { color: theme.colors.textPrimary }]}>
+                LiteSpend
               </Text>
-              <ChevronDown size={16} color={theme.colors.textSecondary} />
-            </Pressable>
+              <Pressable
+                onPress={() => {
+                  if (ledgers.length > 1) setLedgerPickerOpen((v) => !v);
+                }}
+                style={styles.ledgerTrigger}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '600', color: theme.colors.textMuted }}>
+                  {activeLedger?.name ?? 'Personal'} · {currency}
+                </Text>
+                {ledgers.length > 1 && (
+                  <ChevronDown size={13} color={theme.colors.textMuted} />
+                )}
+              </Pressable>
+            </View>
           </View>
+
           <Pressable
             onPress={() => router.push(authSession ? '/(tabs)/settings' : '/auth-modal')}
             style={[
-              styles.currencyPill,
+              styles.profilePill,
               {
-                backgroundColor: theme.colors.surfaceElevated,
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
                 borderRadius: theme.radii.pill,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 8,
-                paddingLeft: 6,
-                paddingRight: 12,
-                paddingVertical: 4,
               },
             ]}
           >
             <AnimatedAvatar avatarId={authSession?.user.avatar_id ?? avatarId} size={28} />
-            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textSecondary }}>
-              {authSession ? authSession.user.name.split(' ')[0] : 'Sign in'} · {currency}
+            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}>
+              {authSession ? authSession.user.name.split(' ')[0] : 'Sign in'}
             </Text>
           </Pressable>
         </View>
 
-        {ledgerPickerOpen && (
+        {ledgerPickerOpen && ledgers.length > 1 && (
           <View
             style={[
               styles.ledgerDropdown,
@@ -179,7 +191,7 @@ export default function HomeScreen() {
           </View>
         )}
 
-        {/* Hero Balance & Monthly Summary Card */}
+        {/* Calm, Easy-to-Understand Balance Card */}
         <View
           style={[
             styles.card,
@@ -193,30 +205,30 @@ export default function HomeScreen() {
           <View style={styles.heroTop}>
             <View>
               <Text style={[styles.label, { color: theme.colors.textMuted }]}>
-                Total Balance
+                Your Balance
               </Text>
               <Text style={[styles.heroAmount, { color: theme.colors.textPrimary }]}>
                 {formatMoney(netWorth.netWorthMinor, currency)}
               </Text>
             </View>
-            <View style={{ alignItems: 'flex-end' }}>
-              <Text style={[styles.label, { color: theme.colors.textMuted }]}>
-                Available Cash
-              </Text>
-              <Text style={[styles.subAmount, { color: theme.colors.income }]}>
-                {formatMoney(netWorth.liquidBalanceMinor, currency)}
-              </Text>
-            </View>
+            {forecast.upcomingItems.length > 0 && (
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={[styles.label, { color: theme.colors.textMuted }]}>
+                  Safe to Spend
+                </Text>
+                <Text style={[styles.subAmount, { color: theme.colors.income }]}>
+                  {formatMoney(forecast.projectedSafeToSpendMinor, currency)}
+                </Text>
+              </View>
+            )}
           </View>
-
-          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
 
           <View style={styles.monthMetricsRow}>
             <View style={[styles.metricPill, { backgroundColor: theme.colors.incomeSoft }]}>
-              <ArrowDownLeft size={15} color={theme.colors.income} />
+              <ArrowDownLeft size={16} color={theme.colors.income} />
               <View>
                 <Text style={[styles.metricLabel, { color: theme.colors.textSecondary }]}>
-                  Income (Mo)
+                  Money In
                 </Text>
                 <Text style={[styles.metricValue, { color: theme.colors.income }]}>
                   {formatMoney(monthSummary.totalIncomeMinor, currency)}
@@ -225,10 +237,10 @@ export default function HomeScreen() {
             </View>
 
             <View style={[styles.metricPill, { backgroundColor: theme.colors.expenseSoft }]}>
-              <ArrowUpRight size={15} color={theme.colors.expense} />
+              <ArrowUpRight size={16} color={theme.colors.expense} />
               <View>
                 <Text style={[styles.metricLabel, { color: theme.colors.textSecondary }]}>
-                  Net Spend (Mo)
+                  Money Out
                 </Text>
                 <Text style={[styles.metricValue, { color: theme.colors.expense }]}>
                   {formatMoney(monthSummary.netExpenseMinor, currency)}
@@ -238,84 +250,91 @@ export default function HomeScreen() {
           </View>
 
           {monthSummary.reimbursementMinor > 0 && (
-            <Text style={[styles.reimburseNote, { color: theme.colors.reimbursement }]}>
-              Includes {formatMoney(monthSummary.reimbursementMinor, currency)} reimbursement offset
+            <Text style={{ fontSize: 12, fontWeight: '600', color: theme.colors.reimbursement }}>
+              Includes {formatMoney(monthSummary.reimbursementMinor, currency)} paid back to you
             </Text>
           )}
         </View>
 
-        {/* 30-Day Cash-Flow Forecast Widget */}
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: theme.colors.surfaceElevated,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.card,
-            },
-          ]}
-        >
-          <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: theme.colors.textPrimary }]}>
-              Safe to Spend (Next 30 Days)
-            </Text>
-          </View>
-
-          <Text
+        {/* Clear Everyday Quick-Action Row */}
+        <View style={styles.quickRow}>
+          <Pressable
+            onPress={() => router.push('/voice-modal')}
             style={[
-              styles.forecastAmount,
+              styles.quickBtn,
               {
-                color:
-                  forecast.projectedSafeToSpendMinor >= 0
-                    ? theme.colors.income
-                    : theme.colors.danger,
+                backgroundColor: theme.colors.voiceMicBg,
+                borderRadius: theme.radii.card,
               },
             ]}
           >
-            {formatMoney(forecast.projectedSafeToSpendMinor, currency)}
-          </Text>
-
-          <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
-            Available cash ({formatMoney(forecast.currentLiquidBalanceMinor, currency, { compact: true })}) + upcoming income ({formatMoney(forecast.plannedIncomeMinor, currency, { compact: true })}) − upcoming bills ({formatMoney(forecast.upcomingPlannedExpensesMinor, currency, { compact: true })})
-          </Text>
-        </View>
-
-        {/* Collapsible Upcoming Bills Strip */}
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: theme.colors.surface,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.card,
-            },
-          ]}
-        >
-          <Pressable
-            onPress={() => setUpcomingExpanded((v) => !v)}
-            style={styles.sectionHeader}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <CalendarClock size={17} color={theme.colors.warning} />
-              <Text style={[styles.sectionTitle, { color: theme.colors.textPrimary }]}>
-                Upcoming Bills ({forecast.upcomingItems.length})
+            <Mic size={19} color="#FFFFFF" />
+            <View>
+              <Text style={{ fontSize: 14, fontWeight: '800', color: '#FFFFFF' }}>
+                Speak Expense
+              </Text>
+              <Text style={{ fontSize: 11, color: 'rgba(255,255,255,0.82)' }}>
+                Log multiple at once
               </Text>
             </View>
-            {upcomingExpanded ? (
-              <ChevronUp size={18} color={theme.colors.textMuted} />
-            ) : (
-              <ChevronDown size={18} color={theme.colors.textMuted} />
-            )}
           </Pressable>
 
-          {upcomingExpanded && (
-            <View style={{ gap: 10, marginTop: 10 }}>
-              {forecast.upcomingItems.length === 0 ? (
-                <Text style={{ fontSize: 13, color: theme.colors.textMuted }}>
-                  No scheduled bills in the next 30 days. Add planned or recurring bills in Budgets.
+          <Pressable
+            onPress={() => router.push('/transaction-modal')}
+            style={[
+              styles.quickBtn,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+                borderWidth: 1,
+                borderRadius: theme.radii.card,
+              },
+            ]}
+          >
+            <Plus size={19} color={theme.colors.accent} />
+            <View>
+              <Text style={{ fontSize: 14, fontWeight: '800', color: theme.colors.textPrimary }}>
+                Add Record
+              </Text>
+              <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
+                With calculator
+              </Text>
+            </View>
+          </Pressable>
+        </View>
+
+        {/* Upcoming Bills (Only prominent when bills exist!) */}
+        {forecast.upcomingItems.length > 0 && (
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+                borderRadius: theme.radii.card,
+              },
+            ]}
+          >
+            <Pressable
+              onPress={() => setUpcomingExpanded((v) => !v)}
+              style={styles.sectionHeader}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <CalendarClock size={17} color={theme.colors.warning} />
+                <Text style={[styles.sectionTitle, { color: theme.colors.textPrimary }]}>
+                  Upcoming Bills ({forecast.upcomingItems.length})
                 </Text>
+              </View>
+              {upcomingExpanded ? (
+                <ChevronUp size={18} color={theme.colors.textMuted} />
               ) : (
-                forecast.upcomingItems.slice(0, 5).map((item) => (
+                <ChevronDown size={18} color={theme.colors.textMuted} />
+              )}
+            </Pressable>
+
+            {upcomingExpanded && (
+              <View style={{ gap: 8, marginTop: 6 }}>
+                {forecast.upcomingItems.slice(0, 5).map((item) => (
                   <View
                     key={item.id}
                     style={[
@@ -328,7 +347,7 @@ export default function HomeScreen() {
                   >
                     <View style={{ flex: 1 }}>
                       <Text style={{ fontWeight: '700', color: theme.colors.textPrimary }}>
-                        {item.note || 'Scheduled Item'}
+                        {item.note || 'Scheduled Bill'}
                       </Text>
                       <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
                         Due {item.dueDateIso}
@@ -355,32 +374,40 @@ export default function HomeScreen() {
                         hitSlop={6}
                         style={[
                           styles.postNowBtn,
-                          { backgroundColor: theme.colors.accentSoft, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10 },
+                          {
+                            backgroundColor: theme.colors.accentSoft,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                            paddingHorizontal: 10,
+                          },
                         ]}
                       >
                         <CheckCircle2 size={14} color={theme.colors.accent} />
                         <Text style={{ fontSize: 11, fontWeight: '700', color: theme.colors.accent }}>
-                          Mark Paid
+                          Paid
                         </Text>
                       </Pressable>
                     )}
                   </View>
-                ))
-              )}
-            </View>
-          )}
-        </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
 
-        {/* Recent Transactions */}
+        {/* Recent Activity */}
         <View style={styles.sectionHeader}>
           <Text style={[styles.sectionTitle, { color: theme.colors.textPrimary }]}>
-            Recent Transactions
+            Recent Activity
           </Text>
-          <Pressable onPress={() => router.push('/transaction-modal')}>
-            <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.accent }}>
-              + Add
-            </Text>
-          </Pressable>
+          {postedTransactions.length > 0 && (
+            <Pressable onPress={() => router.push('/(tabs)/analytics')}>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.accent }}>
+                See Summary →
+              </Text>
+            </Pressable>
+          )}
         </View>
 
         {postedTransactions.length === 0 ? (
@@ -392,12 +419,12 @@ export default function HomeScreen() {
                 borderColor: theme.colors.border,
                 borderRadius: theme.radii.card,
                 alignItems: 'center',
-                paddingVertical: 28,
+                paddingVertical: 26,
               },
             ]}
           >
-            <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.textPrimary }}>
-              Ready for your first record
+            <Text style={{ fontSize: 15, fontWeight: '800', color: theme.colors.textPrimary }}>
+              No records yet
             </Text>
             <Text
               style={{
@@ -405,39 +432,10 @@ export default function HomeScreen() {
                 color: theme.colors.textMuted,
                 textAlign: 'center',
                 marginTop: 4,
-                marginBottom: 12,
               }}
             >
-              Speak multiple expenses at once with Voice, or tap + Add Record below.
+              Tap Speak Expense or Add Record above to log your first item.
             </Text>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Pressable
-                onPress={() => router.push('/voice-modal')}
-                style={{
-                  backgroundColor: theme.colors.voiceMicBg,
-                  paddingHorizontal: 16,
-                  paddingVertical: 10,
-                  borderRadius: theme.radii.pill,
-                }}
-              >
-                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>
-                  Speak Expenses
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => router.push('/transaction-modal')}
-                style={{
-                  backgroundColor: theme.colors.accentSoft,
-                  paddingHorizontal: 16,
-                  paddingVertical: 10,
-                  borderRadius: theme.radii.pill,
-                }}
-              >
-                <Text style={{ color: theme.colors.accent, fontWeight: '700', fontSize: 13 }}>
-                  + Add Record
-                </Text>
-              </Pressable>
-            </View>
           </View>
         ) : (
           <View style={{ gap: 10 }}>
@@ -458,8 +456,6 @@ export default function HomeScreen() {
               const signedMinor =
                 tx.type === 'expense'
                   ? -tx.amountMinor
-                  : tx.type === 'income' || tx.type === 'reimbursement'
-                  ? tx.amountMinor
                   : tx.amountMinor;
 
               return (
@@ -502,27 +498,10 @@ export default function HomeScreen() {
                     </Text>
                     <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
                       {tx.type === 'transfer'
-                        ? `${acc?.name ?? 'Account'} → ${destAcc?.name ?? 'Account'}`
-                        : `${cat?.name ?? 'Uncategorized'} · ${acc?.name ?? 'Account'}`}{' '}
-                      · {tx.dateIso}
+                        ? `${acc?.name ?? 'Wallet'} → ${destAcc?.name ?? 'Wallet'}`
+                        : `${acc?.name ?? 'Wallet'}`}{' '}
+                      · {formatFriendlyDate(tx.dateIso)}
                     </Text>
-                    {tx.tags.length > 0 && (
-                      <View style={styles.tagRow}>
-                        {tx.tags.map((tag) => (
-                          <View
-                            key={tag}
-                            style={[
-                              styles.tagChip,
-                              { backgroundColor: theme.colors.surfaceMuted },
-                            ]}
-                          >
-                            <Text style={{ fontSize: 11, color: theme.colors.textSecondary }}>
-                              #{tag}
-                            </Text>
-                          </View>
-                        ))}
-                      </View>
-                    )}
                   </View>
 
                   <View style={{ alignItems: 'flex-end', gap: 6 }}>
@@ -550,16 +529,24 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  scroll: { padding: 16, paddingBottom: 120, gap: 14 },
+  scroll: { padding: 16, paddingBottom: 140, gap: 14 },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  brandEyebrow: { fontSize: 10, fontWeight: '800', letterSpacing: 1.4 },
-  ledgerTrigger: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
-  ledgerName: { fontSize: 22, fontWeight: '800' },
-  currencyPill: { paddingHorizontal: 12, paddingVertical: 6 },
+  brandLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  brandTitle: { fontSize: 20, fontWeight: '800', letterSpacing: -0.3 },
+  ledgerTrigger: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  profilePill: {
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 5,
+    paddingRight: 12,
+    paddingVertical: 4,
+  },
   ledgerDropdown: { borderWidth: 1, padding: 8, gap: 4 },
   ledgerOption: {
     flexDirection: 'row',
@@ -568,33 +555,37 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 10,
   },
-  card: { borderWidth: 1, padding: 16, gap: 10 },
+  card: { borderWidth: 1, padding: 16, gap: 12 },
   heroTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
   label: { fontSize: 12, fontWeight: '600' },
-  heroAmount: { fontSize: 30, fontWeight: '800', letterSpacing: -0.6, marginTop: 2 },
-  subAmount: { fontSize: 18, fontWeight: '700', marginTop: 2 },
-  divider: { height: 1, marginVertical: 4 },
+  heroAmount: { fontSize: 32, fontWeight: '800', letterSpacing: -0.7, marginTop: 2 },
+  subAmount: { fontSize: 16, fontWeight: '700', marginTop: 2 },
   monthMetricsRow: { flexDirection: 'row', gap: 10 },
   metricPill: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    padding: 10,
+    padding: 11,
     borderRadius: 14,
   },
   metricLabel: { fontSize: 11, fontWeight: '600' },
   metricValue: { fontSize: 14, fontWeight: '800' },
-  reimburseNote: { fontSize: 12, fontWeight: '600' },
+  quickRow: { flexDirection: 'row', gap: 10 },
+  quickBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   sectionTitle: { fontSize: 16, fontWeight: '800' },
-  forecastAmount: { fontSize: 24, fontWeight: '800', letterSpacing: -0.4 },
-  forecastFormulaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  formulaChip: { fontSize: 12, fontWeight: '600' },
   upcomingRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -605,7 +596,7 @@ const styles = StyleSheet.create({
   postNowBtn: { padding: 6, borderRadius: 999 },
   txCard: {
     borderWidth: 1,
-    padding: 14,
+    padding: 13,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
@@ -617,6 +608,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 },
-  tagChip: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
 });
