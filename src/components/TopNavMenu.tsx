@@ -9,13 +9,14 @@ import {
   Menu,
   PieChart,
   Settings,
+  Sparkles,
 } from 'lucide-react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppData } from '../state/AppDataContext';
 import { AnimatedAvatar } from './AnimatedAvatar';
 import { BrandLogo } from './BrandLogo';
 
-export type NavRouteKey = 'home' | 'analytics' | 'budgets' | 'about' | 'settings';
+export type NavRouteKey = 'home' | 'analytics' | 'budgets' | 'plans' | 'about' | 'settings';
 
 const NAV_ITEMS: Array<{
   key: NavRouteKey;
@@ -24,13 +25,16 @@ const NAV_ITEMS: Array<{
     | '/(tabs)'
     | '/(tabs)/analytics'
     | '/(tabs)/budgets'
+    | '/plans-modal'
     | '/(tabs)/about'
     | '/(tabs)/settings';
   Icon: typeof Home;
+  isModal?: boolean;
 }> = [
   { key: 'home', label: 'Home', route: '/(tabs)', Icon: Home },
   { key: 'analytics', label: 'Summary & Trends', route: '/(tabs)/analytics', Icon: BarChart3 },
   { key: 'budgets', label: 'Spending Limits', route: '/(tabs)/budgets', Icon: PieChart },
+  { key: 'plans', label: 'Manage My Plan', route: '/plans-modal', Icon: Sparkles, isModal: true },
   { key: 'about', label: 'About Us', route: '/(tabs)/about', Icon: Info },
   { key: 'settings', label: 'Settings', route: '/(tabs)/settings', Icon: Settings },
 ];
@@ -105,14 +109,16 @@ export function TopNavMenu({ activeRoute }: { activeRoute: NavRouteKey }) {
               },
             ]}
           >
-            {NAV_ITEMS.map(({ key, label, route, Icon }) => {
+            {NAV_ITEMS.map(({ key, label, route, Icon, isModal }) => {
               const isActive = key === activeRoute;
               return (
                 <Pressable
                   key={key}
                   onPress={() => {
                     setMenuOpen(false);
-                    if (!isActive) {
+                    if (isModal) {
+                      router.push(route);
+                    } else if (!isActive) {
                       router.replace(route);
                     }
                   }}

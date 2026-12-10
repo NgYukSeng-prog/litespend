@@ -8,7 +8,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeftRight, RefreshCcw, Trash2 } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
+import { ArrowLeftRight, Lock, RefreshCcw, Trash2 } from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
 import { useAppData } from '../../src/state/AppDataContext';
 import {
@@ -34,12 +35,15 @@ const RANGE_PRESETS: Array<{ id: AnalyticsRangePreset; label: string }> = [
 
 export default function AnalyticsScreen() {
   const { theme } = useTheme();
-  const { ledgers, activeLedger, accounts, categories, transactions, setActiveLedgerId, deleteTransaction } =
+  const { ledgers, activeLedger, accounts, categories, transactions, entitlement, setActiveLedgerId, deleteTransaction } =
     useAppData();
+  const router = useRouter();
 
   const todayIso = getTodayIso();
   const yesterdayIso = addDaysIso(todayIso, -1);
-  const [activityPeriod, setActivityPeriod] = useState<'all' | 'month' | '7d'>('all');
+  const [activityPeriod, setActivityPeriod] = useState<'all' | 'month' | '7d'>(
+    entitlement.canViewAllTimeHistory ? 'all' : 'month'
+  );
   const [activityCategoryId, setActivityCategoryId] = useState<string | null>(null);
   const [activityType, setActivityType] = useState<'all' | 'expense' | 'income'>('all');
   const [rangePreset, setRangePreset] = useState<AnalyticsRangePreset>('month');
@@ -470,19 +474,30 @@ export default function AnalyticsScreen() {
                 { id: '7d', label: 'Last 7 Days' },
               ] as const
             ).map((p) => {
-              const active = activityPeriod === p.id;
+              const locked = p.id === 'all' && !entitlement.canViewAllTimeHistory;
+              const active = !locked && activityPeriod === p.id;
               return (
                 <Pressable
                   key={p.id}
-                  onPress={() => setActivityPeriod(p.id)}
+                  onPress={() => {
+                    if (locked) {
+                      router.push('/plans-modal?reason=history');
+                      return;
+                    }
+                    setActivityPeriod(p.id);
+                  }}
                   style={[
                     styles.miniChip,
                     {
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
                       backgroundColor: active ? '#7CC4A8' : theme.colors.surfaceMuted,
                       borderColor: active ? '#7CC4A8' : theme.colors.border,
                     },
                   ]}
                 >
+                  {locked && <Lock size={11} color={theme.colors.textMuted} />}
                   <Text
                     style={{
                       fontSize: 11,

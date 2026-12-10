@@ -20,6 +20,7 @@ import {
   Cloud,
   Download,
   HelpCircle,
+  Lock,
   LogIn,
   LogOut,
   Moon,
@@ -290,42 +291,22 @@ export default function SettingsScreen() {
                 ]}
               />
 
-              <View
+              <Pressable
+                onPress={() => setShowAvatarPicker(true)}
                 style={[
-                  styles.cartoonRow,
+                  styles.actionBtn,
                   {
                     backgroundColor: theme.colors.surfaceMuted,
-                    borderRadius: theme.radii.input,
+                    borderColor: theme.colors.border,
+                    borderWidth: 1,
+                    borderRadius: theme.radii.button,
                   },
                 ]}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                  <AnimatedAvatar avatarId={draftAvatar} size={36} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.textPrimary }}>
-                      Your Cartoon
-                    </Text>
-                    <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
-                      Tap to preview animations
-                    </Text>
-                  </View>
-                </View>
-                <Pressable
-                  onPress={() => setShowAvatarPicker(true)}
-                  style={[
-                    styles.cartoonBtn,
-                    {
-                      backgroundColor: theme.colors.surface,
-                      borderColor: theme.colors.border,
-                      borderRadius: theme.radii.button,
-                    },
-                  ]}
-                >
-                  <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}>
-                    Choose Your Cartoon
-                  </Text>
-                </Pressable>
-              </View>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.textPrimary }}>
+                  Choose Your Animation
+                </Text>
+              </Pressable>
 
               <Modal
                 visible={showAvatarPicker}
@@ -350,7 +331,7 @@ export default function SettingsScreen() {
                   >
                     <View style={styles.rowBetween}>
                       <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.textPrimary }}>
-                        Choose Your Cartoon
+                        Choose Your Animation
                       </Text>
                       <AnimatedAvatar avatarId={draftAvatar} size={44} />
                     </View>
@@ -795,7 +776,13 @@ export default function SettingsScreen() {
           </Pressable>
 
           <Pressable
-            onPress={handleExportCsv}
+            onPress={() => {
+              if (!entitlement.canExportCsv) {
+                router.push('/plans-modal?reason=csv');
+                return;
+              }
+              handleExportCsv();
+            }}
             style={[
               styles.actionBtn,
               {
@@ -803,13 +790,23 @@ export default function SettingsScreen() {
                 borderColor: theme.colors.border,
                 borderWidth: 1,
                 borderRadius: theme.radii.button,
+                opacity: entitlement.canExportCsv ? 1 : 0.85,
               },
             ]}
           >
-            <Download size={16} color={theme.colors.textPrimary} />
+            {entitlement.canExportCsv ? (
+              <Download size={16} color={theme.colors.textPrimary} />
+            ) : (
+              <Lock size={15} color={theme.colors.textMuted} />
+            )}
             <Text style={{ fontSize: 14, fontWeight: '700', color: theme.colors.textPrimary }}>
               Export CSV
             </Text>
+            {!entitlement.canExportCsv && (
+              <View style={[styles.badgePill, { backgroundColor: '#EAF6F0', marginTop: 0 }]}>
+                <Text style={{ fontSize: 10, fontWeight: '800', color: '#2F855A' }}>PRO</Text>
+              </View>
+            )}
           </Pressable>
         </View>
       );

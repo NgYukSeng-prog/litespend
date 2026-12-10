@@ -38,7 +38,11 @@ export default function AboutScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={[styles.scroll, { flexGrow: 1 }]}
+        showsVerticalScrollIndicator={false}
+      >
         <AppHeader activeRoute="about" />
 
         {/* Hero Card */}
@@ -89,11 +93,11 @@ export default function AboutScreen() {
               <View style={[styles.iconCircle, { backgroundColor: `${color}28` }]}>
                 <Icon size={18} color={color} />
               </View>
-              <View style={{ flex: 1, gap: 3 }}>
-                <Text style={{ fontSize: 14, fontWeight: '800', color: theme.colors.textPrimary }}>
+              <View style={{ flex: 1, flexShrink: 1, gap: 3 }}>
+                <Text style={{ fontSize: 14, fontWeight: '800', color: theme.colors.textPrimary, flexShrink: 1 }}>
                   {title}
                 </Text>
-                <Text style={{ fontSize: 13, color: theme.colors.textSecondary, lineHeight: 19 }}>
+                <Text style={{ fontSize: 13, color: theme.colors.textSecondary, lineHeight: 19, flexShrink: 1 }}>
                   {body}
                 </Text>
               </View>

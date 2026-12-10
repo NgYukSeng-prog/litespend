@@ -166,6 +166,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     isPro: false,
     planTier: 'free',
     isOwnerUnlimited: false,
+    canViewAllTimeHistory: false,
+    canExportCsv: false,
     source: 'free',
     planLabel: 'LiteSpend Free',
     devToggleAllowed: false,

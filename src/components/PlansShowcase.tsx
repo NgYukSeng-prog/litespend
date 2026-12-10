@@ -20,8 +20,8 @@ const TIERS: TierDef[] = [
     quotaLabel: '5 AI Voice parses / month',
     features: [
       'Manual logging & quick calculator',
-      'Home donut stats & Spending Limits',
-      'NeonDB cross-device cloud sync',
+      'Home donut stats, This Month & 7-Day summary',
+      'Spending Limits & NeonDB cloud sync',
     ],
     ctaLabel: 'Current Plan',
   },
@@ -32,8 +32,8 @@ const TIERS: TierDef[] = [
     badge: 'Most Popular',
     features: [
       'Everything in Free',
+      'Full All-Time activity history',
       'Multi-item daily voice logging',
-      'Full Summary history & filters',
     ],
     ctaLabel: 'Choose Plus',
   },
@@ -44,7 +44,7 @@ const TIERS: TierDef[] = [
     features: [
       'Everything in Plus',
       'CSV data export',
-      'Priority AI voice parsing',
+      'Highest monthly AI Voice allowance',
     ],
     ctaLabel: 'Choose Pro',
   },

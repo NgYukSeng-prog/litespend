@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { X } from 'lucide-react-native';
 import { useTheme } from '../src/theme/ThemeContext';
 import { PlansShowcase } from '../src/components/PlansShowcase';
@@ -9,6 +9,14 @@ import { PlansShowcase } from '../src/components/PlansShowcase';
 export default function PlansModal() {
   const { theme } = useTheme();
   const router = useRouter();
+  const { reason } = useLocalSearchParams<{ reason?: string }>();
+
+  const reasonBanner =
+    reason === 'history'
+      ? 'Full All-Time activity history is included in Plus and Pro.'
+      : reason === 'csv'
+      ? 'CSV transaction export is included in Pro.'
+      : null;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]} edges={['top', 'bottom']}>
@@ -33,6 +41,22 @@ export default function PlansModal() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        {reasonBanner && (
+          <View
+            style={{
+              backgroundColor: '#EAF6F0',
+              borderColor: '#7CC4A8',
+              borderWidth: 1,
+              borderRadius: theme.radii.card,
+              padding: 12,
+              marginBottom: 14,
+            }}
+          >
+            <Text style={{ fontSize: 13, fontWeight: '700', color: '#2D3436' }}>
+              {reasonBanner}
+            </Text>
+          </View>
+        )}
         <PlansShowcase />
       </ScrollView>
     </SafeAreaView>

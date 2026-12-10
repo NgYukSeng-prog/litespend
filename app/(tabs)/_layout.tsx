@@ -36,7 +36,7 @@ export default function TabsLayout() {
         <Tabs.Screen name="accounts" options={{ href: null, title: 'Wallets' }} />
         <Tabs.Screen name="analytics" options={{ title: 'Summary' }} />
         <Tabs.Screen name="budgets" options={{ title: 'Limits' }} />
-        <Tabs.Screen name="about" options={{ href: null, title: 'About Us' }} />
+        <Tabs.Screen name="about" options={{ title: 'About Us' }} />
         <Tabs.Screen name="settings" options={{ title: 'Settings' }} />
       </Tabs>
 

@@ -16,6 +16,8 @@ export interface EntitlementState {
   isPro: boolean;
   planTier: 'free' | 'plus' | 'pro';
   isOwnerUnlimited: boolean;
+  canViewAllTimeHistory: boolean;
+  canExportCsv: boolean;
   source: 'dev_toggle' | 'revenuecat' | 'neondb_pro' | 'free';
   planLabel: string;
   devToggleAllowed: boolean;
@@ -23,6 +25,20 @@ export interface EntitlementState {
   trialRemaining: number;
   monthlyUsed: number;
   monthlyLimit: number;
+}
+
+export function canViewAllTimeHistory(
+  planTier: 'free' | 'plus' | 'pro',
+  isOwnerUnlimited = false
+): boolean {
+  return isOwnerUnlimited || planTier === 'plus' || planTier === 'pro';
+}
+
+export function canExportCsv(
+  planTier: 'free' | 'plus' | 'pro',
+  isOwnerUnlimited = false
+): boolean {
+  return isOwnerUnlimited || planTier === 'pro';
 }
 
 export function isDevProToggleAllowed(): boolean {
@@ -71,6 +87,8 @@ export async function getEntitlementState(): Promise<EntitlementState> {
           isPro: true,
           planTier: 'pro',
           isOwnerUnlimited,
+          canViewAllTimeHistory: true,
+          canExportCsv: true,
           source: 'dev_toggle',
           planLabel: 'LiteSpend Pro (Dev)',
           devToggleAllowed,
@@ -85,13 +103,20 @@ export async function getEntitlementState(): Promise<EntitlementState> {
     }
   }
 
-  if (session?.user.is_pro || resolvedTier !== 'free') {
+  if (session?.user.is_pro || resolvedTier !== 'free' || isOwnerUnlimited) {
+    const effectiveTier = isOwnerUnlimited
+      ? 'pro'
+      : resolvedTier === 'free'
+      ? 'pro'
+      : resolvedTier;
     return {
       isPro: true,
-      planTier: resolvedTier === 'free' ? 'pro' : resolvedTier,
+      planTier: effectiveTier,
       isOwnerUnlimited,
+      canViewAllTimeHistory: canViewAllTimeHistory(effectiveTier, isOwnerUnlimited),
+      canExportCsv: canExportCsv(effectiveTier, isOwnerUnlimited),
       source: 'neondb_pro',
-      planLabel: resolvedTier === 'plus' ? 'LiteSpend Plus' : 'LiteSpend Pro',
+      planLabel: effectiveTier === 'plus' ? 'LiteSpend Plus' : 'LiteSpend Pro',
       devToggleAllowed,
       trialUsed,
       trialRemaining,
@@ -107,6 +132,8 @@ export async function getEntitlementState(): Promise<EntitlementState> {
     isPro: false,
     planTier: 'free',
     isOwnerUnlimited: false,
+    canViewAllTimeHistory: false,
+    canExportCsv: false,
     source: 'free',
     planLabel: 'LiteSpend Free',
     devToggleAllowed,
