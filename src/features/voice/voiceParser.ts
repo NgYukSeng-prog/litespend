@@ -121,7 +121,7 @@ const WORD_NUMBERS: Record<string, number> = {
 
 /**
  * Convert common spoken number phrases into digits before parsing
- * (e.g. "fifteen fifty" -> "15.50", "twenty five" -> "25", "two hundred" -> "200").
+ * (e.g. "fifteen fifty" -> "15.50", "two dollars" -> "2 dollars", "twenty five" -> "25").
  */
 export function normalizeSpokenNumbers(text: string): string {
   // Handle "<tens> <ones>" -> e.g. "twenty five" -> "25"
@@ -131,7 +131,7 @@ export function normalizeSpokenNumbers(text: string): string {
       String(WORD_NUMBERS[tens.toLowerCase()] + WORD_NUMBERS[ones.toLowerCase()])
   );
 
-  // Handle "<dollars> fifty/twenty five/cents" like "fifteen fifty" -> "15.50"
+  // Handle "<dollars> fifty/twenty/thirty/forty/ten" like "fifteen fifty" -> "15.50"
   out = out.replace(
     /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty)\s+(fifty|thirty|forty|twenty|ten)\b/gi,
     (_, major, minor) =>
@@ -144,10 +144,16 @@ export function normalizeSpokenNumbers(text: string): string {
     (_, unit) => String(WORD_NUMBERS[unit.toLowerCase()] * 100)
   );
 
-  // Replace remaining number words when near currency/verb cues (avoid replacing "one" in "someone")
+  // Convert number words followed by currency words (e.g. "two dollars", "five dollar", "twenty ringgit")
   out = out.replace(
-    /\b(spent|paid|cost|for|earned|received|got|back|around|about)\s+(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b/gi,
-    (_, verb, word) => `${verb} ${WORD_NUMBERS[word.toLowerCase()]}`
+    /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+(dollars?|bucks?|ringgit|rm|sgd|usd|eur|gbp|yen|cents?)\b/gi,
+    (_, word, curr) => `${WORD_NUMBERS[word.toLowerCase()]} ${curr}`
+  );
+
+  // Replace remaining number words near transaction cues (including "and five ...")
+  out = out.replace(
+    /\b(spent|paid|cost|for|earned|received|got|back|around|about|and|separate)\s+(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b/gi,
+    (_, cue, word) => `${cue} ${WORD_NUMBERS[word.toLowerCase()]}`
   );
 
   return out;
@@ -218,7 +224,7 @@ const CATEGORY_KEYWORDS: Array<{ keywords: RegExp; categoryName: string }> = [
   { keywords: /\b(movie|cinema|concert|game|netflix|spotify|entertainment)\b/i, categoryName: 'Entertainment' },
   { keywords: /\b(flight|hotel|airbnb|travel)\b/i, categoryName: 'Travel' },
   { keywords: /\b(doctor|pharmacy|medicine|gym|clinic|health)\b/i, categoryName: 'Health & Wellness' },
-  { keywords: /\b(clothes|shoes|amazon|shop|shopping|mall)\b/i, categoryName: 'Shopping' },
+  { keywords: /\b(clothes|shoes|amazon|shop|shopping|mall|name\s*card|business\s*card|stationery|print|book|gift)\b/i, categoryName: 'Shopping' },
   { keywords: /\b(salary|paycheck|payroll)\b/i, categoryName: 'Salary' },
   { keywords: /\b(freelance|client|side\s+hustle)\b/i, categoryName: 'Freelance & Side Hustle' },
 ];
@@ -294,15 +300,78 @@ function matchAccountsInClause(
 }
 
 function cleanMerchantNote(clause: string): string {
-  const cleaned = clause
+  let cleaned = normalizeSpokenNumbers(clause)
     .replace(
-      /^(?:first|second|third|fourth|fifth|next|then|also|and\s+then|lastly|finally)[,:\s]+/i,
+      /^(?:first|second|third|fourth|fifth|next|then|also|and\s+then|and|lastly|finally)[,:\s]+/i,
       ''
     )
     .replace(/\b(?:um+|uh+|like)\b,?\s*/gi, '')
+    // Strip boilerplate intro verbs & buying phrases
+    .replace(
+      /\b(?:i\s+have\s+|i\s+)?(?:spent|paid|bought|purchased|got|cost\s+me)\b/gi,
+      ''
+    )
+    .replace(/\b(?:in\s+buying|for\s+buying|to\s+buy|on\s+buying)\b/gi, '')
+    // Strip payment-method suffix like "using my e-wallet" / "with my credit card" / "by cash"
+    .replace(
+      /\b(?:using|with|via|by|on)\s+(?:my\s+)?(?:e-?wallet|credit\s*card|debit\s*card|card|cash|bank|grabpay|tng|apple\s*pay)\b/gi,
+      ''
+    )
+    // Strip relative date words
+    .replace(/\b(?:yesterday|today|tomorrow|\d+\s+days?\s+ago|last\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday))\b/gi, '')
+    // Strip explicit monetary amounts + currency words so only the clean item name remains
+    .replace(/(?:[$€£¥]|rm|s\$)\s*\d+(?:\.\d{1,2})?/gi, '')
+    .replace(/\b\d+(?:\.\d{1,2})?\s*(?:dollars?|bucks?|ringgit|rm|sgd|usd|eur|gbp|yen|cents?)\b/gi, '')
+    .replace(/\b\d+(?:\.\d{1,2})?\b/g, '')
+    // Strip dangling prepositions left behind
+    .replace(/^\s*(?:on|for|at|in|to|of|with|from|and)\b\s*/gi, '')
+    .replace(/\s*\b(?:on|for|at|in|to|with|and)\s*$/gi, '')
+    .replace(/#\w+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return cleaned.length > 64 ? `${cleaned.slice(0, 61)}…` : cleaned;
+
+  if (!cleaned) {
+    cleaned = clause.replace(/\s+/g, ' ').trim();
+  }
+
+  // Capitalize first letter of each word cleanly for short summaries
+  const titled = cleaned
+    .split(' ')
+    .map((w) => (w.length > 0 ? w[0].toUpperCase() + w.slice(1) : w))
+    .join(' ');
+
+  return titled.length > 48 ? `${titled.slice(0, 45)}…` : titled;
+}
+
+/**
+ * Split a normalized transcript into individual item clauses, including:
+ * - "I spent 2 dollars in buying coffee and 5 dollar in buying name card"
+ * - "Purchased coffee and name card with separate $2 and $5"
+ */
+function splitTranscriptIntoClauses(transcript: string): string[] {
+  const normalized = normalizeSpokenNumbers(transcript);
+
+  // Special case: paired phrasing like "purchased X and Y with separate $2 and $5"
+  const pairedMatch = normalized.match(
+    /(?:bought|purchased|got)\s+(.+?)\s+(?:with|for)\s+(?:separate\s+)?(.+)/i
+  );
+  if (pairedMatch) {
+    const itemParts = pairedMatch[1].split(/\s+and\s+|,\s*/i).map((s) => s.trim()).filter(Boolean);
+    const amountParts = Array.from(
+      pairedMatch[2].matchAll(/(?:[$€£¥]|rm|s\$)?\s*(\d+(?:\.\d{1,2})?)/gi)
+    ).map((m) => m[0].trim());
+
+    if (itemParts.length >= 2 && itemParts.length === amountParts.length) {
+      return itemParts.map((item, i) => `${item} ${amountParts[i]}`);
+    }
+  }
+
+  return normalized
+    .split(
+      /(?:(?<!\d)[.!?]+(?:\s+|$)|;+|\s+(?=(?:first|second|third|fourth|fifth|next|then|also|and\s+then|after\s+that|lastly|finally)\b)|,\s+(?=(?:i\s+)?(?:spent|paid|bought|purchased|got|earned|transferred|received|(?:[$€£¥]|rm|s\$)?\s*\d))|\s+and\s+(?=(?:(?:i\s+)?(?:have\s+)?(?:spent|paid|bought|purchased|got|earned|transferred|received)|(?:[$€£¥]|rm|s\$)?\s*\d+(?:\.\d{1,2})?\b)))/i
+    )
+    .map((c) => c.trim())
+    .filter((c) => c.length > 1);
 }
 
 /**
@@ -320,14 +389,7 @@ export function parseTranscriptLocally(
     };
   }
 
-  // Split into multi-expense clauses on sentence boundaries (preserving decimals like 15.50),
-  // semicolons, ordinal transitions, or comma+action-verb boundaries from live STT
-  const rawClauses = transcript
-    .split(
-      /(?:(?<!\d)[.!?]+(?:\s+|$)|;+|\s+(?=(?:first|second|third|fourth|fifth|next|then|also|and\s+then|after\s+that|lastly|finally)\b)|,\s+(?=(?:i\s+)?(?:spent|paid|bought|got|earned|transferred|received)\b))/i
-    )
-    .map((c) => c.trim())
-    .filter((c) => c.length > 2);
+  const rawClauses = splitTranscriptIntoClauses(transcript);
 
   const transactions: VoiceParsedTransaction[] = [];
   const warnings: string[] = [];

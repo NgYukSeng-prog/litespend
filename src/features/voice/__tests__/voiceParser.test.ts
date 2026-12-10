@@ -181,4 +181,38 @@ describe('AI Voice-to-Multi-Expense Parser', () => {
     expect(parsed.transactions[1].amount).toBe(25);
     expect(parsed.transactions[1].category_name).toBe('Groceries');
   });
+
+  it('splits multi-item "and" phrasing and paired amounts into summarized cards', () => {
+    const parsed1 = parseTranscriptLocally({
+      transcript: 'I have spent two dollars in buying coffee and five dollar in buying name card',
+      categories: [
+        ...CATEGORIES,
+        { id: 'cat_shopping', name: 'Shopping', kind: 'expense', icon: 'shopping-bag', color: '#EC4899', sortOrder: 5, createdAt: NOW, updatedAt: NOW, deletedAt: null },
+      ],
+      accounts: ACCOUNTS,
+      defaultCurrency: 'MYR',
+      currentDateIso: '2026-12-10',
+    });
+
+    expect(parsed1.transactions).toHaveLength(2);
+    expect(parsed1.transactions[0].amount).toBe(2);
+    expect(parsed1.transactions[0].merchant_or_note).toBe('Coffee');
+    expect(parsed1.transactions[0].category_name).toBe('Coffee & Drinks');
+    expect(parsed1.transactions[1].amount).toBe(5);
+    expect(parsed1.transactions[1].merchant_or_note).toBe('Name Card');
+    expect(parsed1.transactions[1].category_name).toBe('Shopping');
+
+    const parsed2 = parseTranscriptLocally({
+      transcript: 'Purchased coffee and name card with separate $2 and $5',
+      categories: CATEGORIES,
+      accounts: ACCOUNTS,
+      defaultCurrency: 'USD',
+      currentDateIso: '2026-12-10',
+    });
+    expect(parsed2.transactions).toHaveLength(2);
+    expect(parsed2.transactions[0].amount).toBe(2);
+    expect(parsed2.transactions[0].merchant_or_note).toBe('Coffee');
+    expect(parsed2.transactions[1].amount).toBe(5);
+    expect(parsed2.transactions[1].merchant_or_note).toBe('Name Card');
+  });
 });

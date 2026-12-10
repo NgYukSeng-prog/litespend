@@ -623,7 +623,7 @@ export default function VoiceModal() {
                       },
                     ]}
                   >
-                    {/* Row 1: Checkbox + Editable Note/Merchant + Fixed-Width Amount Box */}
+                    {/* Row 1: Checkbox + Category Icon + Clean Title + Properly Padded Amount Box */}
                     <View style={styles.draftRowTop}>
                       <Pressable
                         onPress={() =>
@@ -644,12 +644,25 @@ export default function VoiceModal() {
                         {draft.selected && <Check size={13} color={theme.colors.accentText} />}
                       </Pressable>
 
+                      <View
+                        style={[
+                          styles.catBadge,
+                          { backgroundColor: `${cat?.color ?? theme.colors.accent}20` },
+                        ]}
+                      >
+                        <CategoryIcon
+                          name={cat?.icon ?? 'tag'}
+                          size={15}
+                          color={cat?.color ?? theme.colors.accent}
+                        />
+                      </View>
+
                       <TextInput
                         value={draft.merchantOrNote}
                         onChangeText={(val) =>
                           updateDraft(draft.draftId, { merchantOrNote: val })
                         }
-                        placeholder="Item note"
+                        placeholder="Item title"
                         placeholderTextColor={theme.colors.textMuted}
                         style={[
                           styles.noteTitleInput,
@@ -662,13 +675,13 @@ export default function VoiceModal() {
                           styles.amountPillBox,
                           {
                             backgroundColor: theme.colors.surfaceElevated,
-                            borderColor: theme.colors.border,
+                            borderColor: `${typeColor}55`,
                           },
                         ]}
                       >
                         <Text
                           style={{
-                            fontSize: 13,
+                            fontSize: 12,
                             fontWeight: '700',
                             color: typeColor,
                           }}
@@ -885,26 +898,38 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexShrink: 0,
   },
+  catBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
   noteTitleInput: {
     flex: 1,
     minWidth: 0,
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '800',
     paddingVertical: 4,
+    paddingRight: 4,
   },
   amountPillBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    justifyContent: 'space-between',
+    gap: 4,
     borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    width: 96,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minWidth: 88,
+    maxWidth: 112,
     flexShrink: 0,
   },
   amountInput: {
-    width: 62,
+    flex: 1,
+    minWidth: 36,
     fontSize: 15,
     fontWeight: '800',
     textAlign: 'right',
