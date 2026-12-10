@@ -41,6 +41,13 @@ export default function TransactionModal() {
   const { theme } = useTheme();
   const { activeLedger, accounts, categories, addTransaction } = useAppData();
   const router = useRouter();
+  const safeDismiss = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)');
+    }
+  };
 
   const [type, setType] = useState<TransactionType>('expense');
   const [amountExpr, setAmountExpr] = useState('');
@@ -162,7 +169,7 @@ export default function TransactionModal() {
         updatedAt: now,
         deletedAt: null,
       });
-      router.back();
+      safeDismiss();
     } catch (err) {
       notify('Could Not Save', err instanceof Error ? err.message : 'Unknown error');
     }
@@ -175,7 +182,7 @@ export default function TransactionModal() {
       {/* Top Bar */}
       <View style={styles.header}>
         <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Add Record</Text>
-        <Pressable onPress={() => router.back()} hitSlop={10}>
+        <Pressable onPress={safeDismiss} hitSlop={10}>
           <X size={22} color={theme.colors.textPrimary} />
         </Pressable>
       </View>

@@ -51,6 +51,13 @@ export default function AuthModal() {
     saveBackendApiUrl,
   } = useAppData();
   const router = useRouter();
+  const safeDismiss = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)');
+    }
+  };
 
   const [mode, setMode] = useState<'login' | 'register'>('register');
   const [name, setName] = useState('');
@@ -116,11 +123,7 @@ export default function AuthModal() {
       setGoogleSubmitting(true);
       void signInWithGoogle({ idToken, accessToken })
         .then(() => {
-          if (router.canGoBack()) {
-            router.back();
-          } else {
-            router.replace('/');
-          }
+          safeDismiss();
         })
         .catch((err) => {
           const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
@@ -158,7 +161,7 @@ export default function AuthModal() {
         name: mode === 'register' ? name : undefined,
         avatarId: selectedAvatar,
       });
-      router.back();
+      safeDismiss();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to sign in.';
       setFeedback({ kind: 'error', text: msg });
@@ -228,7 +231,7 @@ export default function AuthModal() {
             {mode === 'register' ? 'Create Account' : 'Sign In'}
           </Text>
         </View>
-        <Pressable onPress={() => router.back()} hitSlop={10}>
+        <Pressable onPress={safeDismiss} hitSlop={10}>
           <X size={22} color={theme.colors.textPrimary} />
         </Pressable>
       </View>

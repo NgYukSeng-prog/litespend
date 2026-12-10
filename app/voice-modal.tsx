@@ -117,6 +117,7 @@ export default function VoiceModal() {
   const latestTranscriptRef = useRef<string>('');
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const wavRecorderRef = useRef<WavRecorderHandle | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const freeSttAvailable = isFreeLiveSttSupported();
   const canUseOnlineWavRecorder =
@@ -181,7 +182,32 @@ export default function VoiceModal() {
     clearAllTimers();
     cleanupSpeechRecognition();
     releaseWebMediaResources();
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
     setIsLiveListening(false);
+  };
+
+  const safeDismiss = () => {
+    cleanupAllCapture();
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)');
+    }
+  };
+
+  const handleResetRetry = () => {
+    cleanupAllCapture();
+    latestTranscriptRef.current = '';
+    setTranscriptInput('');
+    setOriginalTranscript('');
+    setDrafts([]);
+    setWarnings([]);
+    setStatusError(null);
+    setElapsedSec(0);
+    setStage('recording');
   };
 
   useEffect(() => {
@@ -393,8 +419,14 @@ export default function VoiceModal() {
 
     setStage('parsing');
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const timeoutId = setTimeout(() => {
+      controller.abort();
+    }, 25000);
+
     try {
-      const { response, source } = await parseVoiceTransactions({
+      const parsePromise = parseVoiceTransactions({
         audioBase64,
         audioMimeType,
         transcript: spokenText || undefined,
@@ -403,6 +435,14 @@ export default function VoiceModal() {
         defaultCurrency: currency,
         currentDateIso: getTodayIso(),
       });
+
+      const abortPromise = new Promise<never>((_, reject) => {
+        controller.signal.addEventListener('abort', () => {
+          reject(new Error('Voice request timed out or was cancelled. Please try again.'));
+        });
+      });
+
+      const { response, source } = await Promise.race([parsePromise, abortPromise]);
 
       if (!entitlement.isPro && source === 'edge_gemini' && response.transactions.length > 0) {
         await recordVoiceTrialUse();
@@ -440,6 +480,12 @@ export default function VoiceModal() {
       setStatusError(
         err instanceof Error ? err.message : 'Unable to parse your voice recording.'
       );
+    } finally {
+      clearTimeout(timeoutId);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      setIsLiveListening(false);
     }
   };
 
@@ -495,7 +541,7 @@ export default function VoiceModal() {
           currency
         )})`
       );
-      router.back();
+      safeDismiss();
     } catch (err) {
       notify('Commit Failed', err instanceof Error ? err.message : 'Error saving batch');
     } finally {
@@ -530,7 +576,7 @@ export default function VoiceModal() {
               AI Voice Logger
             </Text>
           </View>
-          <Pressable onPress={() => router.back()} hitSlop={10}>
+          <Pressable onPress={safeDismiss} hitSlop={10}>
             <X size={22} color={theme.colors.textPrimary} />
           </Pressable>
         </View>
@@ -560,7 +606,7 @@ export default function VoiceModal() {
             ) : (
               <Pressable
                 onPress={() => {
-                  router.back();
+                  safeDismiss();
                   router.push('/support');
                 }}
                 style={[
@@ -571,7 +617,7 @@ export default function VoiceModal() {
                 <Text style={styles.primaryBtnText}>Pro Subscriptions Launching Soon</Text>
               </Pressable>
             )}
-            <Pressable onPress={() => router.back()} style={{ paddingVertical: 10 }}>
+            <Pressable onPress={safeDismiss} style={{ paddingVertical: 10 }}>
               <Text style={{ color: theme.colors.textMuted, fontWeight: '600' }}>Maybe Later</Text>
             </Pressable>
           </View>
@@ -603,6 +649,9 @@ export default function VoiceModal() {
                 <Text style={{ flex: 1, fontSize: 12, fontWeight: '600', color: theme.colors.danger }}>
                   {statusError}
                 </Text>
+                <Pressable onPress={() => setStatusError(null)} hitSlop={8}>
+                  <X size={15} color={theme.colors.danger} />
+                </Pressable>
               </View>
             )}
 
@@ -736,6 +785,17 @@ export default function VoiceModal() {
             <Text style={[styles.heroSub, { color: theme.colors.textSecondary }]}>
               Detecting amounts, categories, wallets, and dates.
             </Text>
+            <Pressable
+              onPress={handleResetRetry}
+              style={[
+                styles.backMiniBtn,
+                { borderColor: theme.colors.border, borderRadius: theme.radii.button, marginTop: 8 },
+              ]}
+            >
+              <Text style={{ fontWeight: '700', color: theme.colors.textSecondary }}>
+                Cancel & Retry
+              </Text>
+            </Pressable>
           </View>
         )}
 
@@ -950,17 +1010,7 @@ export default function VoiceModal() {
               ]}
             >
               <Pressable
-                onPress={() => {
-                  cleanupAllCapture();
-                  latestTranscriptRef.current = '';
-                  setTranscriptInput('');
-                  setOriginalTranscript('');
-                  setDrafts([]);
-                  setWarnings([]);
-                  setStatusError(null);
-                  setElapsedSec(0);
-                  setStage('recording');
-                }}
+                onPress={handleResetRetry}
                 style={[
                   styles.backMiniBtn,
                   { borderColor: theme.colors.border, borderRadius: theme.radii.button },

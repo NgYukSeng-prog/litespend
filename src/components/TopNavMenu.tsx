@@ -91,12 +91,13 @@ export function TopNavMenu({ activeRoute }: { activeRoute: NavRouteKey }) {
         <Menu size={18} color={theme.colors.textPrimary} />
       </Pressable>
 
-      <Modal
-        visible={menuOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setMenuOpen(false)}
-      >
+      {menuOpen && (
+        <Modal
+          visible={menuOpen}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setMenuOpen(false)}
+        >
         <Pressable style={styles.backdrop} onPress={() => setMenuOpen(false)}>
           <Pressable
             onPress={(e) => e.stopPropagation()}
@@ -148,7 +149,8 @@ export function TopNavMenu({ activeRoute }: { activeRoute: NavRouteKey }) {
             })}
           </Pressable>
         </Pressable>
-      </Modal>
+        </Modal>
+      )}
     </View>
   );
 }

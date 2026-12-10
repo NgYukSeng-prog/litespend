@@ -9,6 +9,13 @@ import { PlansShowcase } from '../src/components/PlansShowcase';
 export default function PlansModal() {
   const { theme } = useTheme();
   const router = useRouter();
+  const safeDismiss = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)');
+    }
+  };
   const { reason } = useLocalSearchParams<{ reason?: string }>();
 
   const reasonBanner =
@@ -30,7 +37,7 @@ export default function PlansModal() {
           </Text>
         </View>
         <Pressable
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
+          onPress={safeDismiss}
           style={[
             styles.closeBtn,
             { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
