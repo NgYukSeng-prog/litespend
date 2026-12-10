@@ -18,7 +18,7 @@ import { formatMoney, toMinorUnits } from '../../src/domain/accounting/money';
 import type { BudgetPeriod, RecurrenceFrequency } from '../../src/types/domain';
 import { createId, getTodayIso } from '../../src/utils/id';
 import { CategoryIcon } from '../../src/components/CategoryIcon';
-import { BackToHomeButton, TopNavMenu } from '../../src/components/TopNavMenu';
+import { AppHeader } from '../../src/components/TopNavMenu';
 
 export default function BudgetsScreen() {
   const { theme } = useTheme();
@@ -128,10 +128,7 @@ export default function BudgetsScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <BackToHomeButton />
-          <TopNavMenu activeRoute="budgets" />
-        </View>
+        <AppHeader activeRoute="budgets" />
         <View style={styles.headerRow}>
           <Text style={[styles.title, { color: theme.colors.textPrimary }]}>
             Budgets & Bills

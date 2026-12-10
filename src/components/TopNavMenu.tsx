@@ -2,16 +2,17 @@ import React, { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
-  ArrowLeft,
   BarChart3,
   ChevronDown,
   Home,
+  Menu,
   PieChart,
   Settings,
 } from 'lucide-react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { useAppData } from '../state/AppDataContext';
 import { AnimatedAvatar } from './AnimatedAvatar';
+import { BrandLogo } from './BrandLogo';
 
 export type NavRouteKey = 'home' | 'analytics' | 'budgets' | 'settings';
 
@@ -24,44 +25,68 @@ const NAV_ITEMS: Array<{
   { key: 'home', label: 'Home', route: '/(tabs)', Icon: Home },
   { key: 'analytics', label: 'Summary & Trends', route: '/(tabs)/analytics', Icon: BarChart3 },
   { key: 'budgets', label: 'Spending Limits', route: '/(tabs)/budgets', Icon: PieChart },
-  { key: 'settings', label: 'Settings & Sync', route: '/(tabs)/settings', Icon: Settings },
+  { key: 'settings', label: 'Settings', route: '/(tabs)/settings', Icon: Settings },
 ];
 
 export function TopNavMenu({ activeRoute }: { activeRoute: NavRouteKey }) {
   const { theme } = useTheme();
   const { authSession, avatarId } = useAppData();
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
-  const displayName = authSession ? authSession.user.name.split(' ')[0] : 'Menu';
+  const displayName = authSession ? authSession.user.name.split(' ')[0] : 'Sign in';
+  const isSettings = activeRoute === 'settings';
 
   return (
-    <>
+    <View style={styles.rightCluster}>
+      {/* 1. Direct Profile / Settings Shortcut */}
       <Pressable
-        onPress={() => setOpen(true)}
+        onPress={() => {
+          if (!authSession) {
+            router.push('/auth-modal');
+          } else if (!isSettings) {
+            router.replace('/(tabs)/settings');
+          }
+        }}
+        accessibilityLabel="Open Profile & Settings"
         style={[
           styles.profilePill,
           {
             backgroundColor: theme.colors.surface,
-            borderColor: theme.colors.border,
+            borderColor: isSettings ? '#7CC4A8' : theme.colors.border,
+            borderWidth: isSettings ? 1.5 : 1,
             borderRadius: theme.radii.pill,
           },
         ]}
       >
-        <AnimatedAvatar avatarId={authSession?.user.avatar_id ?? avatarId} size={28} />
+        <AnimatedAvatar avatarId={authSession?.user.avatar_id ?? avatarId} size={26} />
         <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}>
           {displayName}
         </Text>
-        <ChevronDown size={14} color={theme.colors.textMuted} />
+      </Pressable>
+
+      {/* 2. Hamburger Menu Button (≡) */}
+      <Pressable
+        onPress={() => setMenuOpen(true)}
+        accessibilityLabel="Open navigation menu"
+        style={[
+          styles.hamburgerBtn,
+          {
+            backgroundColor: theme.colors.surface,
+            borderColor: theme.colors.border,
+          },
+        ]}
+      >
+        <Menu size={18} color={theme.colors.textPrimary} />
       </Pressable>
 
       <Modal
-        visible={open}
+        visible={menuOpen}
         transparent
         animationType="fade"
-        onRequestClose={() => setOpen(false)}
+        onRequestClose={() => setMenuOpen(false)}
       >
-        <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setMenuOpen(false)}>
           <Pressable
             onPress={(e) => e.stopPropagation()}
             style={[
@@ -79,7 +104,7 @@ export function TopNavMenu({ activeRoute }: { activeRoute: NavRouteKey }) {
                 <Pressable
                   key={key}
                   onPress={() => {
-                    setOpen(false);
+                    setMenuOpen(false);
                     if (!isActive) {
                       router.replace(route);
                     }
@@ -111,42 +136,117 @@ export function TopNavMenu({ activeRoute }: { activeRoute: NavRouteKey }) {
           </Pressable>
         </Pressable>
       </Modal>
-    </>
+    </View>
   );
 }
 
-export function BackToHomeButton() {
+export function AppHeader({
+  activeRoute,
+  subtitle,
+  showSubtitleChevron,
+  onSubtitlePress,
+}: {
+  activeRoute: NavRouteKey;
+  subtitle?: string;
+  showSubtitleChevron?: boolean;
+  onSubtitlePress?: () => void;
+}) {
   const { theme } = useTheme();
   const router = useRouter();
+
   return (
-    <Pressable
-      onPress={() => router.replace('/(tabs)')}
-      style={[
-        styles.backBtn,
-        {
-          backgroundColor: theme.colors.surface,
-          borderColor: theme.colors.border,
-          borderRadius: theme.radii.pill,
-        },
-      ]}
-    >
-      <ArrowLeft size={14} color={theme.colors.textPrimary} />
-      <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}>
-        Home
-      </Text>
-    </Pressable>
+    <View style={styles.headerRow}>
+      <View style={styles.brandLeft}>
+        <Pressable
+          onPress={() => {
+            if (activeRoute !== 'home') {
+              router.replace('/(tabs)');
+            }
+          }}
+          accessibilityLabel="Go to LiteSpend Home"
+          style={styles.logoPressable}
+        >
+          <BrandLogo size={36} />
+          <View>
+            <Text style={[styles.brandTitle, { color: theme.colors.textPrimary }]}>
+              LiteSpend
+            </Text>
+            {subtitle && !onSubtitlePress && (
+              <Text style={{ fontSize: 11, fontWeight: '600', color: theme.colors.textMuted }}>
+                {subtitle}
+              </Text>
+            )}
+          </View>
+        </Pressable>
+
+        {subtitle && onSubtitlePress && (
+          <Pressable onPress={onSubtitlePress} style={styles.ledgerTrigger}>
+            <Text style={{ fontSize: 12, fontWeight: '600', color: theme.colors.textMuted }}>
+              {subtitle}
+            </Text>
+            {showSubtitleChevron && (
+              <ChevronDown size={13} color={theme.colors.textMuted} />
+            )}
+          </Pressable>
+        )}
+      </View>
+
+      <TopNavMenu activeRoute={activeRoute} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  brandLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+  },
+  logoPressable: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  brandTitle: {
+    fontSize: 19,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  ledgerTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  rightCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   profilePill: {
-    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
     paddingLeft: 5,
     paddingRight: 11,
     paddingVertical: 4,
+  },
+  hamburgerBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   backdrop: {
     flex: 1,
@@ -172,14 +272,5 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 12,
     paddingVertical: 11,
-  },
-  backBtn: {
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    alignSelf: 'flex-start',
   },
 });

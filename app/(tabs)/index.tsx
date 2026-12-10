@@ -32,10 +32,9 @@ import { addDaysIso } from '../../src/domain/accounting/creditCardCycle';
 import { getTodayIso } from '../../src/utils/id';
 import { confirmAction } from '../../src/utils/notify';
 import { CategoryIcon } from '../../src/components/CategoryIcon';
-import { BrandLogo } from '../../src/components/BrandLogo';
 import { FadeInView } from '../../src/components/FadeInView';
 import { HomeStatRing } from '../../src/components/HomeStatRing';
-import { TopNavMenu } from '../../src/components/TopNavMenu';
+import { AppHeader } from '../../src/components/TopNavMenu';
 
 export default function HomeScreen() {
   const { theme } = useTheme();
@@ -133,32 +132,15 @@ export default function HomeScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* Clean Brand Header + User Avatar */}
-        <View style={styles.headerRow}>
-          <View style={styles.brandLeft}>
-            <BrandLogo size={38} />
-            <View>
-              <Text style={[styles.brandTitle, { color: theme.colors.textPrimary }]}>
-                LiteSpend
-              </Text>
-              <Pressable
-                onPress={() => {
-                  if (ledgers.length > 1) setLedgerPickerOpen((v) => !v);
-                }}
-                style={styles.ledgerTrigger}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '600', color: theme.colors.textMuted }}>
-                  {activeLedger?.name ?? 'Personal'} · {currency}
-                </Text>
-                {ledgers.length > 1 && (
-                  <ChevronDown size={13} color={theme.colors.textMuted} />
-                )}
-              </Pressable>
-            </View>
-          </View>
-
-          <TopNavMenu activeRoute="home" />
-        </View>
+        {/* Clean Brand Header + Profile + Hamburger Menu */}
+        <AppHeader
+          activeRoute="home"
+          subtitle={`${activeLedger?.name ?? 'Personal'} · ${currency}`}
+          showSubtitleChevron={ledgers.length > 1}
+          onSubtitlePress={() => {
+            if (ledgers.length > 1) setLedgerPickerOpen((v) => !v);
+          }}
+        />
 
         {ledgerPickerOpen && ledgers.length > 1 && (
           <View

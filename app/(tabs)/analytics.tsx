@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeftRight, ChevronDown, ChevronUp, Filter, RefreshCcw, Trash2 } from 'lucide-react-native';
+import { ArrowLeftRight, RefreshCcw, Trash2 } from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
 import { useAppData } from '../../src/state/AppDataContext';
 import {
@@ -22,7 +22,7 @@ import { addDaysIso } from '../../src/domain/accounting/creditCardCycle';
 import { DonutChart } from '../../src/components/charts/DonutChart';
 import { CashFlowBarChart } from '../../src/components/charts/CashFlowBarChart';
 import { CategoryIcon } from '../../src/components/CategoryIcon';
-import { BackToHomeButton, TopNavMenu } from '../../src/components/TopNavMenu';
+import { AppHeader } from '../../src/components/TopNavMenu';
 
 const RANGE_PRESETS: Array<{ id: AnalyticsRangePreset; label: string }> = [
   { id: 'week', label: 'Week' },
@@ -45,9 +45,7 @@ export default function AnalyticsScreen() {
   const [rangePreset, setRangePreset] = useState<AnalyticsRangePreset>('month');
   const [customStart, setCustomStart] = useState(addDaysIso(todayIso, -30));
   const [customEnd, setCustomEnd] = useState(todayIso);
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
-  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
   const creditCards = useMemo(
     () => accounts.filter((a) => a.type === 'credit_card'),
@@ -82,7 +80,7 @@ export default function AnalyticsScreen() {
         accountId:
           rangePreset === 'credit_card_cycle' && activeCreditCard
             ? activeCreditCard.id
-            : selectedAccountId,
+            : null,
         creditCardAccount: activeCreditCard,
         tags: selectedTags,
       }),
@@ -94,7 +92,6 @@ export default function AnalyticsScreen() {
       todayIso,
       customStart,
       customEnd,
-      selectedAccountId,
       activeCreditCard,
       selectedTags,
     ]
@@ -167,10 +164,7 @@ export default function AnalyticsScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <View style={styles.topNavRow}>
-          <BackToHomeButton />
-          <TopNavMenu activeRoute="analytics" />
-        </View>
+        <AppHeader activeRoute="analytics" />
         <View>
           <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Summary & Trends</Text>
           <Text style={{ fontSize: 13, color: theme.colors.textMuted }}>
@@ -218,23 +212,6 @@ export default function AnalyticsScreen() {
               );
             })}
           </ScrollView>
-
-          <Pressable
-            onPress={() => setShowAdvancedFilters((v) => !v)}
-            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Filter size={13} color={theme.colors.accent} />
-              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textSecondary }}>
-                Filter by wallet, card, or #tag
-              </Text>
-            </View>
-            {showAdvancedFilters ? (
-              <ChevronUp size={15} color={theme.colors.textMuted} />
-            ) : (
-              <ChevronDown size={15} color={theme.colors.textMuted} />
-            )}
-          </Pressable>
 
           {/* Custom Date Range Inputs */}
           {rangePreset === 'custom' && (
@@ -300,62 +277,8 @@ export default function AnalyticsScreen() {
             </ScrollView>
           )}
 
-          {/* 2. Specific Account / All Accounts */}
-          {showAdvancedFilters && rangePreset !== 'credit_card_cycle' && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              <Pressable
-                onPress={() => setSelectedAccountId(null)}
-                style={[
-                  styles.chip,
-                  {
-                    backgroundColor:
-                      selectedAccountId === null ? theme.colors.textPrimary : theme.colors.surfaceMuted,
-                    borderRadius: theme.radii.pill,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: '700',
-                    color:
-                      selectedAccountId === null ? theme.colors.background : theme.colors.textPrimary,
-                  }}
-                >
-                  All Wallets
-                </Text>
-              </Pressable>
-              {accounts.map((acc) => {
-                const active = selectedAccountId === acc.id;
-                return (
-                  <Pressable
-                    key={acc.id}
-                    onPress={() => setSelectedAccountId(acc.id)}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active ? theme.colors.textPrimary : theme.colors.surfaceMuted,
-                        borderRadius: theme.radii.pill,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: '700',
-                        color: active ? theme.colors.background : theme.colors.textPrimary,
-                      }}
-                    >
-                      {acc.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          )}
-
-          {/* 3. Ledger & #Tags */}
-          {showAdvancedFilters && (ledgers.length > 1 || allTags.length > 0) && (
+          {/* Ledger & #Tags */}
+          {(ledgers.length > 1 || allTags.length > 0) && (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {ledgers.length > 1 &&
               ledgers.map((l) => (
