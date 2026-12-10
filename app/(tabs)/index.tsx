@@ -45,8 +45,7 @@ export default function HomeScreen() {
     categories,
     transactions,
     recurringTemplates,
-    authSession,
-    avatarId,
+    entitlement,
     setActiveLedgerId,
     markPlannedPosted,
     deleteTransaction,
@@ -206,16 +205,34 @@ export default function HomeScreen() {
                     {formatMoney(netWorth.netWorthMinor, currency)}
                   </Text>
                 </View>
-                {forecast.upcomingItems.length > 0 && (
-                  <View style={{ alignItems: 'flex-end' }}>
-                    <Text style={[styles.label, { color: theme.colors.textMuted }]}>
-                      Safe to Spend
+
+                <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                  <Pressable
+                    onPress={() => router.push('/plans-modal')}
+                    style={{
+                      backgroundColor: '#EAF6F0',
+                      borderColor: '#7CC4A8',
+                      borderWidth: 1,
+                      borderRadius: 999,
+                      paddingHorizontal: 10,
+                      paddingVertical: 4,
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#2F855A' }}>
+                      ✦ {entitlement.planTier === 'free' ? 'Free · Compare Plans' : `${entitlement.planTier[0].toUpperCase()}${entitlement.planTier.slice(1)} · Plans`}
                     </Text>
-                    <Text style={[styles.subAmount, { color: theme.colors.income }]}>
-                      {formatMoney(forecast.projectedSafeToSpendMinor, currency)}
-                    </Text>
-                  </View>
-                )}
+                  </Pressable>
+                  {forecast.upcomingItems.length > 0 && (
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={[styles.label, { color: theme.colors.textMuted }]}>
+                        Safe to Spend
+                      </Text>
+                      <Text style={[styles.subAmount, { color: theme.colors.income }]}>
+                        {formatMoney(forecast.projectedSafeToSpendMinor, currency)}
+                      </Text>
+                    </View>
+                  )}
+                </View>
               </View>
 
               <View style={styles.monthMetricsRow}>

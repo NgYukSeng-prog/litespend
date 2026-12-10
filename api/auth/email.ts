@@ -8,7 +8,7 @@
 import crypto from 'node:crypto';
 import { ensureUsersQuotaSchema } from '../_lib/db';
 import { getCorsHeaders, getNeonSql, signSessionToken } from '../_lib/neon';
-import { isUnlimitedOwnerEmail } from '../_lib/voiceQuota';
+import { isUnlimitedOwnerEmail, resolveUserPlanMeta } from '../_lib/voiceQuota';
 
 interface EmailAuthRequest {
   mode: 'login' | 'register';
@@ -79,22 +79,23 @@ export async function POST(req: Request) {
       const ownerPro = isUnlimitedOwnerEmail(email);
 
       const rows = (await sql`
-        INSERT INTO public.users (id, google_sub, email, name, avatar_url, avatar_id, password_hash, is_pro, voice_trial_used_count, voice_daily_used_count, created_at, last_login_at)
-        VALUES (${id}, NULL, ${email}, ${name}, NULL, ${avatarId}, ${pwHash}, ${ownerPro}, 0, 0, ${now}, ${now})
-        RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
+        INSERT INTO public.users (id, google_sub, email, name, avatar_url, avatar_id, password_hash, is_pro, plan_tier, voice_trial_used_count, voice_daily_used_count, voice_monthly_used_count, created_at, last_login_at)
+        VALUES (${id}, NULL, ${email}, ${name}, NULL, ${avatarId}, ${pwHash}, ${ownerPro}, ${ownerPro ? 'pro' : 'free'}, 0, 0, 0, ${now}, ${now})
+        RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count, plan_tier, voice_monthly_used_count, voice_monthly_period
       `) as Array<Record<string, unknown>>;
 
       const user = rows[0];
+      const planMeta = resolveUserPlanMeta(user, new Date().toISOString().slice(0, 10), email);
       const token = signSessionToken({ userId: String(user.id), email });
-      return new Response(JSON.stringify({ token, user }), {
-        status: 200,
-        headers,
-      });
+      return new Response(
+        JSON.stringify({ token, user: { ...user, ...planMeta } }),
+        { status: 200, headers }
+      );
     }
 
     // Login mode
     const rows = (await sql`
-      SELECT id, google_sub, email, name, avatar_url, avatar_id, password_hash, is_pro, voice_trial_used_count
+      SELECT id, google_sub, email, name, avatar_url, avatar_id, password_hash, is_pro, voice_trial_used_count, plan_tier, voice_monthly_used_count, voice_monthly_period
       FROM public.users
       WHERE lower(email) = ${email}
       LIMIT 1
@@ -108,6 +109,9 @@ export async function POST(req: Request) {
       password_hash: string | null;
       is_pro: boolean;
       voice_trial_used_count: number;
+      plan_tier: string | null;
+      voice_monthly_used_count: number | null;
+      voice_monthly_period: string | null;
     }>;
 
     const found = rows[0];
@@ -123,10 +127,12 @@ export async function POST(req: Request) {
       UPDATE public.users
       SET
         last_login_at = ${now},
-        is_pro = CASE WHEN ${ownerPro} THEN true ELSE is_pro END
+        is_pro = CASE WHEN ${ownerPro} THEN true ELSE is_pro END,
+        plan_tier = CASE WHEN ${ownerPro} THEN 'pro' ELSE COALESCE(plan_tier, 'free') END
       WHERE id = ${found.id}
     `;
     const token = signSessionToken({ userId: found.id, email: found.email });
+    const planMeta = resolveUserPlanMeta(found, new Date().toISOString().slice(0, 10), found.email);
 
     return new Response(
       JSON.stringify({
@@ -140,6 +146,7 @@ export async function POST(req: Request) {
           avatar_id: found.avatar_id ?? 'shiba',
           is_pro: Boolean(found.is_pro || ownerPro),
           voice_trial_used_count: Number(found.voice_trial_used_count ?? 0),
+          ...planMeta,
         },
       }),
       { status: 200, headers }

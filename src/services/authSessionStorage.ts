@@ -18,6 +18,10 @@ export interface GoogleNeonUser {
   avatar_id: AvatarId;
   is_pro?: boolean;
   voice_trial_used_count?: number;
+  planTier?: 'free' | 'plus' | 'pro';
+  voiceMonthlyUsedCount?: number;
+  voiceMonthlyLimit?: number;
+  isOwnerUnlimited?: boolean;
 }
 
 export interface AuthSession {

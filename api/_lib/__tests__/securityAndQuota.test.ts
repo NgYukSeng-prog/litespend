@@ -36,32 +36,54 @@ describe('Server-Side AI Voice Quota & Abuse Protection', () => {
     expect(blocked.code).toBe('TRIAL_EXHAUSTED');
   });
 
-  it('enforces 50 daily parses for Pro users and resets on a new day', () => {
-    const blockedToday = evaluateVoiceQuota(
+  it('enforces monthly parses (50 Plus / 100 Pro) and resets on a new month', () => {
+    const blockedProThisMonth = evaluateVoiceQuota(
       {
         is_pro: true,
+        plan_tier: 'pro',
         voice_trial_used_count: 5,
-        voice_daily_used_count: PRO_VOICE_DAILY_LIMIT,
-        voice_daily_date: '2026-12-10',
+        voice_daily_used_count: 0,
+        voice_daily_date: null,
+        voice_monthly_used_count: 100,
+        voice_monthly_period: '2026-12',
       },
       '2026-12-10'
     );
-    expect(blockedToday.allowed).toBe(false);
-    expect(blockedToday.statusCode).toBe(429);
-    expect(blockedToday.code).toBe('DAILY_CAP_REACHED');
+    expect(blockedProThisMonth.allowed).toBe(false);
+    expect(blockedProThisMonth.statusCode).toBe(429);
+    expect(blockedProThisMonth.code).toBe('MONTHLY_CAP_REACHED');
 
-    const resetNextDay = evaluateVoiceQuota(
+    const resetNextMonth = evaluateVoiceQuota(
       {
         is_pro: true,
+        plan_tier: 'pro',
         voice_trial_used_count: 5,
-        voice_daily_used_count: PRO_VOICE_DAILY_LIMIT,
-        voice_daily_date: '2026-12-10',
+        voice_daily_used_count: 0,
+        voice_daily_date: null,
+        voice_monthly_used_count: 100,
+        voice_monthly_period: '2026-12',
       },
-      '2026-12-11'
+      '2027-01-01'
     );
-    expect(resetNextDay.allowed).toBe(true);
-    expect(resetNextDay.used).toBe(0);
-    expect(resetNextDay.remaining).toBe(PRO_VOICE_DAILY_LIMIT);
+    expect(resetNextMonth.allowed).toBe(true);
+    expect(resetNextMonth.used).toBe(0);
+    expect(resetNextMonth.remaining).toBe(100);
+
+    const ownerBypass = evaluateVoiceQuota(
+      {
+        is_pro: true,
+        plan_tier: 'pro',
+        voice_trial_used_count: 5,
+        voice_daily_used_count: 0,
+        voice_daily_date: null,
+        voice_monthly_used_count: 250,
+        voice_monthly_period: '2026-12',
+      },
+      '2026-12-10',
+      'ngyukseng2004@gmail.com'
+    );
+    expect(ownerBypass.allowed).toBe(true);
+    expect(ownerBypass.isOwnerUnlimited).toBe(true);
   });
 });
 

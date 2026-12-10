@@ -10,7 +10,7 @@ import {
   getNeonSql,
   verifySessionToken,
 } from '../_lib/neon';
-import { isUnlimitedOwnerEmail } from '../_lib/voiceQuota';
+import { isUnlimitedOwnerEmail, resolveUserPlanMeta } from '../_lib/voiceQuota';
 
 export async function OPTIONS(req: Request) {
   return new Response('ok', { headers: getCorsHeaders(req) });
@@ -33,9 +33,11 @@ export async function GET(req: Request) {
     const ownerPro = isUnlimitedOwnerEmail(claims.email);
     const rows = (await sql`
       UPDATE public.users
-      SET is_pro = CASE WHEN ${ownerPro} THEN true ELSE is_pro END
+      SET
+        is_pro = CASE WHEN ${ownerPro} THEN true ELSE is_pro END,
+        plan_tier = CASE WHEN ${ownerPro} THEN 'pro' ELSE COALESCE(plan_tier, 'free') END
       WHERE id = ${claims.userId}
-      RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
+      RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count, plan_tier, voice_monthly_used_count, voice_monthly_period
     `) as Array<Record<string, unknown>>;
 
     if (!rows[0]) {
@@ -45,7 +47,8 @@ export async function GET(req: Request) {
       });
     }
 
-    return new Response(JSON.stringify({ user: rows[0] }), {
+    const planMeta = resolveUserPlanMeta(rows[0], new Date().toISOString().slice(0, 10), claims.email);
+    return new Response(JSON.stringify({ user: { ...rows[0], ...planMeta } }), {
       status: 200,
       headers,
     });
@@ -78,15 +81,23 @@ export async function POST(req: Request) {
       SET
         name = COALESCE(${body.name?.trim() || null}, name),
         avatar_id = COALESCE(${body.avatar_id || null}, avatar_id),
-        is_pro = CASE WHEN ${ownerPro} THEN true ELSE is_pro END
+        is_pro = CASE WHEN ${ownerPro} THEN true ELSE is_pro END,
+        plan_tier = CASE WHEN ${ownerPro} THEN 'pro' ELSE COALESCE(plan_tier, 'free') END
       WHERE id = ${claims.userId}
-      RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
+      RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count, plan_tier, voice_monthly_used_count, voice_monthly_period
     `) as Array<Record<string, unknown>>;
 
-    return new Response(JSON.stringify({ user: rows[0] }), {
-      status: 200,
-      headers,
-    });
+    const planMeta = rows[0]
+      ? resolveUserPlanMeta(rows[0], new Date().toISOString().slice(0, 10), claims.email)
+      : null;
+
+    return new Response(
+      JSON.stringify({ user: rows[0] && planMeta ? { ...rows[0], ...planMeta } : rows[0] }),
+      {
+        status: 200,
+        headers,
+      }
+    );
   } catch (err) {
     return new Response(
       JSON.stringify({ error: err instanceof Error ? err.message : 'Profile update failed' }),

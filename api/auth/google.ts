@@ -7,7 +7,7 @@
 
 import { ensureUsersQuotaSchema } from '../_lib/db';
 import { getCorsHeaders, getNeonSql, signSessionToken } from '../_lib/neon';
-import { isUnlimitedOwnerEmail } from '../_lib/voiceQuota';
+import { isUnlimitedOwnerEmail, resolveUserPlanMeta } from '../_lib/voiceQuota';
 
 interface GoogleTokenRequest {
   id_token?: string;
@@ -94,7 +94,7 @@ export async function POST(req: Request) {
 
     // Check if user already exists by google_sub OR email (prevents duplicate account conflict)
     const existingRows = (await sql`
-      SELECT id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
+      SELECT id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count, plan_tier, voice_monthly_used_count, voice_monthly_period
       FROM public.users
       WHERE google_sub = ${profile.sub} OR lower(email) = ${profile.email}
       LIMIT 1
@@ -107,19 +107,12 @@ export async function POST(req: Request) {
       avatar_id: string;
       is_pro: boolean;
       voice_trial_used_count: number;
+      plan_tier: string | null;
+      voice_monthly_used_count: number | null;
+      voice_monthly_period: string | null;
     }>;
 
-    let user: {
-      id: string;
-      google_sub: string | null;
-      email: string;
-      name: string;
-      avatar_url: string | null;
-      avatar_id: string;
-      is_pro: boolean;
-      voice_trial_used_count: number;
-    };
-
+    let user: (typeof existingRows)[number];
     const ownerPro = isUnlimitedOwnerEmail(profile.email);
 
     if (existingRows.length > 0) {
@@ -131,23 +124,34 @@ export async function POST(req: Request) {
           name = COALESCE(NULLIF(name, ''), ${profile.name}),
           avatar_url = COALESCE(${profile.picture ?? null}, avatar_url),
           is_pro = CASE WHEN ${ownerPro} THEN true ELSE is_pro END,
+          plan_tier = CASE WHEN ${ownerPro} THEN 'pro' ELSE COALESCE(plan_tier, 'free') END,
           last_login_at = ${now}
         WHERE id = ${existingRows[0].id}
-        RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
+        RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count, plan_tier, voice_monthly_used_count, voice_monthly_period
       `) as typeof existingRows;
       user = updated[0];
     } else {
       const userId = `usr_${profile.sub}`;
       const inserted = (await sql`
-        INSERT INTO public.users (id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count, voice_daily_used_count, created_at, last_login_at)
-        VALUES (${userId}, ${profile.sub}, ${profile.email}, ${profile.name}, ${profile.picture ?? null}, 'shiba', ${ownerPro}, 0, 0, ${now}, ${now})
-        RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count
+        INSERT INTO public.users (id, google_sub, email, name, avatar_url, avatar_id, is_pro, plan_tier, voice_trial_used_count, voice_daily_used_count, voice_monthly_used_count, created_at, last_login_at)
+        VALUES (${userId}, ${profile.sub}, ${profile.email}, ${profile.name}, ${profile.picture ?? null}, 'shiba', ${ownerPro}, ${ownerPro ? 'pro' : 'free'}, 0, 0, 0, ${now}, ${now})
+        RETURNING id, google_sub, email, name, avatar_url, avatar_id, is_pro, voice_trial_used_count, plan_tier, voice_monthly_used_count, voice_monthly_period
       `) as typeof existingRows;
       user = inserted[0];
     }
 
+    const planMeta = resolveUserPlanMeta(user, new Date().toISOString().slice(0, 10), user.email);
     const token = signSessionToken({ userId: user.id, email: user.email });
-    return new Response(JSON.stringify({ token, user }), { status: 200, headers });
+    return new Response(
+      JSON.stringify({
+        token,
+        user: {
+          ...user,
+          ...planMeta,
+        },
+      }),
+      { status: 200, headers }
+    );
   } catch (err) {
     return new Response(
       JSON.stringify({ error: err instanceof Error ? err.message : 'Google auth failed' }),

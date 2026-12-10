@@ -164,11 +164,15 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
   const [entitlement, setEntitlement] = useState<EntitlementState>({
     isPro: false,
+    planTier: 'free',
+    isOwnerUnlimited: false,
     source: 'free',
     planLabel: 'LiteSpend Free',
     devToggleAllowed: false,
     trialUsed: 0,
     trialRemaining: 5,
+    monthlyUsed: 0,
+    monthlyLimit: 5,
   });
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [avatarId, setAvatarId] = useState<AvatarId>('shiba');

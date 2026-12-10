@@ -5,6 +5,7 @@ import {
   BarChart3,
   ChevronDown,
   Home,
+  Info,
   Menu,
   PieChart,
   Settings,
@@ -14,17 +15,23 @@ import { useAppData } from '../state/AppDataContext';
 import { AnimatedAvatar } from './AnimatedAvatar';
 import { BrandLogo } from './BrandLogo';
 
-export type NavRouteKey = 'home' | 'analytics' | 'budgets' | 'settings';
+export type NavRouteKey = 'home' | 'analytics' | 'budgets' | 'about' | 'settings';
 
 const NAV_ITEMS: Array<{
   key: NavRouteKey;
   label: string;
-  route: '/(tabs)' | '/(tabs)/analytics' | '/(tabs)/budgets' | '/(tabs)/settings';
+  route:
+    | '/(tabs)'
+    | '/(tabs)/analytics'
+    | '/(tabs)/budgets'
+    | '/(tabs)/about'
+    | '/(tabs)/settings';
   Icon: typeof Home;
 }> = [
   { key: 'home', label: 'Home', route: '/(tabs)', Icon: Home },
   { key: 'analytics', label: 'Summary & Trends', route: '/(tabs)/analytics', Icon: BarChart3 },
   { key: 'budgets', label: 'Spending Limits', route: '/(tabs)/budgets', Icon: PieChart },
+  { key: 'about', label: 'About Us', route: '/(tabs)/about', Icon: Info },
   { key: 'settings', label: 'Settings', route: '/(tabs)/settings', Icon: Settings },
 ];
 

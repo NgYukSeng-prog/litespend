@@ -22,9 +22,10 @@ import {
 } from './_lib/geminiVoice';
 import {
   evaluateVoiceQuota,
-  FREE_VOICE_TRIAL_LIMIT,
   isUnlimitedOwnerEmail,
-  PRO_VOICE_DAILY_LIMIT,
+  MONTHLY_VOICE_LIMITS,
+  normalizePlanTier,
+  resolveUserPlanMeta,
   type UserVoiceQuotaRecord,
 } from './_lib/voiceQuota';
 
@@ -100,9 +101,10 @@ export async function POST(req: Request) {
     const sql = getNeonSql();
     await ensureUsersQuotaSchema(sql);
     const todayUtc = getUtcDateIso();
+    const currentMonth = todayUtc.slice(0, 7);
 
     const userRows = (await sql`
-      SELECT is_pro, voice_trial_used_count, voice_daily_used_count, voice_daily_date
+      SELECT is_pro, voice_trial_used_count, voice_daily_used_count, voice_daily_date, plan_tier, voice_monthly_used_count, voice_monthly_period
       FROM public.users
       WHERE id = ${claims.userId}
       LIMIT 1
@@ -134,40 +136,37 @@ export async function POST(req: Request) {
       );
     }
 
-    // Reserve 1 quota credit for non-owner users before calling Gemini
+    // Reserve 1 monthly quota credit for non-owner users before calling Gemini
+    const activeTier = normalizePlanTier(userRow);
+    const monthlyLimit = MONTHLY_VOICE_LIMITS[activeTier];
     let reservedRows: UserVoiceQuotaRecord[] = [userRow];
     if (ownerPro) {
       if (!userRow.is_pro) {
-        await sql`UPDATE public.users SET is_pro = true WHERE id = ${claims.userId}`;
+        await sql`UPDATE public.users SET is_pro = true, plan_tier = 'pro' WHERE id = ${claims.userId}`;
       }
       reservedRows = [
         {
           ...userRow,
           is_pro: true,
+          plan_tier: 'pro',
         },
       ];
-    } else if (userRow.is_pro) {
-      reservedRows = (await sql`
-        UPDATE public.users
-        SET
-          voice_daily_used_count = CASE
-            WHEN voice_daily_date = ${todayUtc} THEN voice_daily_used_count + 1
-            ELSE 1
-          END,
-          voice_daily_date = ${todayUtc}
-        WHERE id = ${claims.userId}
-          AND is_pro = true
-          AND (voice_daily_date IS DISTINCT FROM ${todayUtc} OR voice_daily_used_count < ${PRO_VOICE_DAILY_LIMIT})
-        RETURNING is_pro, voice_trial_used_count, voice_daily_used_count, voice_daily_date
-      `) as UserVoiceQuotaRecord[];
     } else {
       reservedRows = (await sql`
         UPDATE public.users
-        SET voice_trial_used_count = voice_trial_used_count + 1
+        SET
+          voice_monthly_used_count = CASE
+            WHEN voice_monthly_period = ${currentMonth} THEN voice_monthly_used_count + 1
+            ELSE 1
+          END,
+          voice_monthly_period = ${currentMonth},
+          voice_trial_used_count = CASE
+            WHEN ${activeTier} = 'free' THEN voice_trial_used_count + 1
+            ELSE voice_trial_used_count
+          END
         WHERE id = ${claims.userId}
-          AND is_pro = false
-          AND voice_trial_used_count < ${FREE_VOICE_TRIAL_LIMIT}
-        RETURNING is_pro, voice_trial_used_count, voice_daily_used_count, voice_daily_date
+          AND (voice_monthly_period IS DISTINCT FROM ${currentMonth} OR voice_monthly_used_count < ${monthlyLimit})
+        RETURNING is_pro, voice_trial_used_count, voice_daily_used_count, voice_daily_date, plan_tier, voice_monthly_used_count, voice_monthly_period
       `) as UserVoiceQuotaRecord[];
     }
 
@@ -178,7 +177,7 @@ export async function POST(req: Request) {
           error: refreshed.error ?? 'Voice quota exceeded.',
           code: refreshed.code,
         }),
-        { status: userRow.is_pro ? 429 : 403, headers }
+        { status: activeTier === 'free' ? 403 : 429, headers }
       );
     }
 
@@ -191,19 +190,11 @@ export async function POST(req: Request) {
     if (!result.ok || !result.data) {
       if (!ownerPro) {
         try {
-          if (userRow.is_pro) {
-            await sql`
-              UPDATE public.users
-              SET voice_daily_used_count = GREATEST(0, voice_daily_used_count - 1)
-              WHERE id = ${claims.userId} AND voice_daily_date = ${todayUtc}
-            `;
-          } else {
-            await sql`
-              UPDATE public.users
-              SET voice_trial_used_count = GREATEST(0, voice_trial_used_count - 1)
-              WHERE id = ${claims.userId}
-            `;
-          }
+          await sql`
+            UPDATE public.users
+            SET voice_monthly_used_count = GREATEST(0, voice_monthly_used_count - 1)
+            WHERE id = ${claims.userId} AND voice_monthly_period = ${currentMonth}
+          `;
         } catch {
           // Best-effort rollback
         }
@@ -215,6 +206,7 @@ export async function POST(req: Request) {
     }
 
     const afterQuota = evaluateVoiceQuota(reservedRows[0], todayUtc, claims.email);
+    const planMeta = resolveUserPlanMeta(reservedRows[0], todayUtc, claims.email);
     return new Response(
       JSON.stringify({
         ...result.data,
@@ -222,11 +214,13 @@ export async function POST(req: Request) {
           model: result.modelUsed,
           retried: result.retried,
         },
+        ...planMeta,
         quota: {
           tier: afterQuota.tier,
           used: afterQuota.used,
           limit: afterQuota.limit,
           remaining: afterQuota.remaining,
+          isOwnerUnlimited: afterQuota.isOwnerUnlimited,
         },
       }),
       { status: 200, headers }

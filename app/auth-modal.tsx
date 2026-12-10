@@ -323,7 +323,7 @@ export default function AuthModal() {
               <AnimatedAvatar avatarId={selectedAvatar} size={62} />
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 15, fontWeight: '800', color: theme.colors.textPrimary }}>
-                  Choose Your Animated Mascot
+                  Choose Your Cartoon Animation
                 </Text>
                 <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
                   Appears on your Home bar and syncs with your profile.

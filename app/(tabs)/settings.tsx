@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -41,6 +42,7 @@ import { createId } from '../../src/utils/id';
 import { confirmAction, notify } from '../../src/utils/notify';
 import { AnimatedAvatar } from '../../src/components/AnimatedAvatar';
 import { AvatarPicker } from '../../src/components/AvatarPicker';
+import { PlansShowcase } from '../../src/components/PlansShowcase';
 import { AppHeader } from '../../src/components/TopNavMenu';
 import { clearLocalUserData } from '../../src/sync/neonSyncEngine';
 import type { AvatarId } from '../../src/types/domain';
@@ -288,15 +290,89 @@ export default function SettingsScreen() {
                 ]}
               />
 
-              <Pressable onPress={() => setShowAvatarPicker((v) => !v)}>
-                <Text style={{ fontSize: 12, fontWeight: '700', color: '#3D9970' }}>
-                  {showAvatarPicker ? 'Hide Mascot Picker' : 'Choose Animated Mascot'}
-                </Text>
-              </Pressable>
+              <View
+                style={[
+                  styles.cartoonRow,
+                  {
+                    backgroundColor: theme.colors.surfaceMuted,
+                    borderRadius: theme.radii.input,
+                  },
+                ]}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                  <AnimatedAvatar avatarId={draftAvatar} size={36} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.textPrimary }}>
+                      Your Cartoon
+                    </Text>
+                    <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
+                      Tap to preview animations
+                    </Text>
+                  </View>
+                </View>
+                <Pressable
+                  onPress={() => setShowAvatarPicker(true)}
+                  style={[
+                    styles.cartoonBtn,
+                    {
+                      backgroundColor: theme.colors.surface,
+                      borderColor: theme.colors.border,
+                      borderRadius: theme.radii.button,
+                    },
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}>
+                    Choose Your Cartoon
+                  </Text>
+                </Pressable>
+              </View>
 
-              {showAvatarPicker && (
-                <AvatarPicker selected={draftAvatar} onSelect={setDraftAvatar} />
-              )}
+              <Modal
+                visible={showAvatarPicker}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setShowAvatarPicker(false)}
+              >
+                <Pressable
+                  style={styles.modalBackdrop}
+                  onPress={() => setShowAvatarPicker(false)}
+                >
+                  <Pressable
+                    onPress={(e) => e.stopPropagation()}
+                    style={[
+                      styles.cartoonModalCard,
+                      {
+                        backgroundColor: theme.colors.surface,
+                        borderColor: theme.colors.border,
+                        borderRadius: theme.radii.card,
+                      },
+                    ]}
+                  >
+                    <View style={styles.rowBetween}>
+                      <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.textPrimary }}>
+                        Choose Your Cartoon
+                      </Text>
+                      <AnimatedAvatar avatarId={draftAvatar} size={44} />
+                    </View>
+                    <AvatarPicker selected={draftAvatar} onSelect={setDraftAvatar} />
+                    <Pressable
+                      onPress={() => {
+                        setShowAvatarPicker(false);
+                        void handleSaveProfile();
+                      }}
+                      style={[
+                        styles.actionBtn,
+                        { backgroundColor: '#7CC4A8', borderRadius: theme.radii.button },
+                      ]}
+                    >
+                      <Check size={16} color="#FFFFFF" />
+                      <Text style={{ fontSize: 14, fontWeight: '800', color: '#FFFFFF' }}>
+                        Save
+                      </Text>
+                    </Pressable>
+                  </Pressable>
+                </Pressable>
+              </Modal>
 
               <Pressable
                 onPress={() => void handleSaveProfile()}
@@ -324,70 +400,30 @@ export default function SettingsScreen() {
 
     if (activeSection === 'plan') {
       return (
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: theme.colors.surface,
-              borderColor: entitlement.isPro ? '#7CC4A8' : theme.colors.border,
-              borderRadius: theme.radii.card,
-            },
-          ]}
-        >
-          <View style={styles.rowBetween}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <Sparkles size={20} color="#7CC4A8" />
-              <View>
-                <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.textPrimary }}>
-                  {entitlement.planLabel}
-                </Text>
-                <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
-                  {entitlement.isPro
-                    ? 'Unlimited AI Voice multi-expense parsing & NeonDB cloud sync'
-                    : `Ad-free · ${entitlement.trialRemaining} of 5 free AI Voice parses remaining`}
-                </Text>
-              </View>
-            </View>
+        <View style={{ gap: 14 }}>
+          <PlansShowcase />
+          {entitlement.devToggleAllowed && (
             <View
               style={[
-                styles.badgePill,
-                { backgroundColor: entitlement.isPro ? '#EAF6F0' : theme.colors.surfaceMuted },
+                styles.card,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.card,
+                },
               ]}
             >
-              <Text
-                style={{
-                  fontSize: 11,
-                  fontWeight: '800',
-                  color: entitlement.isPro ? '#2F855A' : theme.colors.textSecondary,
-                }}
-              >
-                {entitlement.isPro ? 'PRO ACTIVE' : 'FREE'}
-              </Text>
-            </View>
-          </View>
-
-          <View style={[styles.infoBox, { backgroundColor: theme.colors.surfaceMuted }]}>
-            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}>
-              Included Capabilities
-            </Text>
-            <Text style={{ fontSize: 12, color: theme.colors.textSecondary, lineHeight: 18 }}>
-              • Double-entry expense, income & reimbursement tracking{'\n'}
-              • Hands-free AI Voice multi-expense batch logger{'\n'}
-              • Real-time NeonDB multi-device cloud sync
-            </Text>
-          </View>
-
-          {entitlement.devToggleAllowed && (
-            <View style={styles.switchRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontWeight: '700', color: theme.colors.textPrimary }}>
-                  Dev Pro Toggle
-                </Text>
-                <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
-                  Visible in development builds only.
-                </Text>
+              <View style={styles.switchRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontWeight: '700', color: theme.colors.textPrimary }}>
+                    Dev Pro Toggle
+                  </Text>
+                  <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
+                    Visible in development builds only.
+                  </Text>
+                </View>
+                <Switch value={entitlement.isPro} onValueChange={(v) => void toggleDevPro(v)} />
               </View>
-              <Switch value={entitlement.isPro} onValueChange={(v) => void toggleDevPro(v)} />
             </View>
           )}
         </View>
@@ -1041,5 +1077,31 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 12,
     paddingVertical: 11,
+  },
+  cartoonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 10,
+    gap: 10,
+  },
+  cartoonBtn: {
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(20, 24, 28, 0.32)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  cartoonModalCard: {
+    width: '100%',
+    maxWidth: 420,
+    borderWidth: 1,
+    padding: 16,
+    gap: 14,
   },
 });

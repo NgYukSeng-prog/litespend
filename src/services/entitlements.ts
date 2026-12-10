@@ -14,11 +14,15 @@ export const FREE_VOICE_TRIAL_MAX = 5;
 
 export interface EntitlementState {
   isPro: boolean;
+  planTier: 'free' | 'plus' | 'pro';
+  isOwnerUnlimited: boolean;
   source: 'dev_toggle' | 'revenuecat' | 'neondb_pro' | 'free';
   planLabel: string;
   devToggleAllowed: boolean;
   trialUsed: number;
   trialRemaining: number;
+  monthlyUsed: number;
+  monthlyLimit: number;
 }
 
 export function isDevProToggleAllowed(): boolean {
@@ -50,6 +54,14 @@ export async function getEntitlementState(): Promise<EntitlementState> {
   const serverTrialUsed = session?.user.voice_trial_used_count ?? 0;
   const trialUsed = Math.max(localTrialUsed, serverTrialUsed);
   const trialRemaining = Math.max(0, FREE_VOICE_TRIAL_MAX - trialUsed);
+  const isOwnerUnlimited = Boolean(session?.user.isOwnerUnlimited);
+  const resolvedTier: 'free' | 'plus' | 'pro' =
+    session?.user.planTier ?? (session?.user.is_pro ? 'pro' : 'free');
+  const monthlyLimit =
+    session?.user.voiceMonthlyLimit ??
+    (resolvedTier === 'pro' ? 100 : resolvedTier === 'plus' ? 50 : 5);
+  const monthlyUsed =
+    session?.user.voiceMonthlyUsedCount ?? (resolvedTier === 'free' ? trialUsed : 0);
 
   if (devToggleAllowed) {
     try {
@@ -57,11 +69,15 @@ export async function getEntitlementState(): Promise<EntitlementState> {
       if (devPro === 'true') {
         return {
           isPro: true,
+          planTier: 'pro',
+          isOwnerUnlimited,
           source: 'dev_toggle',
           planLabel: 'LiteSpend Pro (Dev)',
           devToggleAllowed,
           trialUsed,
           trialRemaining,
+          monthlyUsed,
+          monthlyLimit: 100,
         };
       }
     } catch {
@@ -69,14 +85,18 @@ export async function getEntitlementState(): Promise<EntitlementState> {
     }
   }
 
-  if (session?.user.is_pro) {
+  if (session?.user.is_pro || resolvedTier !== 'free') {
     return {
       isPro: true,
+      planTier: resolvedTier === 'free' ? 'pro' : resolvedTier,
+      isOwnerUnlimited,
       source: 'neondb_pro',
-      planLabel: 'LiteSpend Pro',
+      planLabel: resolvedTier === 'plus' ? 'LiteSpend Plus' : 'LiteSpend Pro',
       devToggleAllowed,
       trialUsed,
       trialRemaining,
+      monthlyUsed,
+      monthlyLimit,
     };
   }
 
@@ -85,11 +105,15 @@ export async function getEntitlementState(): Promise<EntitlementState> {
   // check Purchases.getCustomerInfo().entitlements.active['pro'] here.
   return {
     isPro: false,
+    planTier: 'free',
+    isOwnerUnlimited: false,
     source: 'free',
     planLabel: 'LiteSpend Free',
     devToggleAllowed,
     trialUsed,
     trialRemaining,
+    monthlyUsed,
+    monthlyLimit,
   };
 }
 
