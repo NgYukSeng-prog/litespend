@@ -267,6 +267,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     await loadForLedger(activeLedgerId);
   }, [activeLedgerId, loadForLedger]);
 
+  const triggerAutoSync = useCallback(() => {
+    void syncWithNeonDb().catch(() => {});
+  }, []);
+
   const addTransaction = useCallback(
     async (tx: Transaction) => {
       if (useWebFallbackRef.current) {
@@ -276,8 +280,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await createTransactionAtomic(db, tx);
       }
       await loadForLedger(activeLedgerId);
+      triggerAutoSync();
     },
-    [activeLedgerId, loadForLedger]
+    [activeLedgerId, loadForLedger, triggerAutoSync]
   );
 
   const commitBatch = useCallback(
@@ -292,10 +297,11 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await commitTransactionBatchAtomic(db, normalized);
       }
       await loadForLedger(activeLedgerId);
+      triggerAutoSync();
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setUndoToast({ batchId, count: normalized.length, summaryText });
     },
-    [activeLedgerId, loadForLedger]
+    [activeLedgerId, loadForLedger, triggerAutoSync]
   );
 
   const undoLastBatch = useCallback(async () => {
@@ -308,8 +314,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     }
     setUndoToast(null);
     await loadForLedger(activeLedgerId);
+    triggerAutoSync();
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-  }, [undoToast, activeLedgerId, loadForLedger]);
+  }, [undoToast, activeLedgerId, loadForLedger, triggerAutoSync]);
 
   const dismissUndoToast = useCallback(() => setUndoToast(null), []);
 
@@ -322,8 +329,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await deleteTransactionAtomic(db, id);
       }
       await loadForLedger(activeLedgerId);
+      triggerAutoSync();
     },
-    [activeLedgerId, loadForLedger]
+    [activeLedgerId, loadForLedger, triggerAutoSync]
   );
 
   const markPlannedPosted = useCallback(
@@ -335,9 +343,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await markPlannedTransactionPostedAtomic(db, id);
       }
       await loadForLedger(activeLedgerId);
+      triggerAutoSync();
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     },
-    [activeLedgerId, loadForLedger]
+    [activeLedgerId, loadForLedger, triggerAutoSync]
   );
 
   const saveAccount = useCallback(
@@ -349,8 +358,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await upsertAccount(db, account);
       }
       await loadForLedger(activeLedgerId);
+      triggerAutoSync();
     },
-    [activeLedgerId, loadForLedger]
+    [activeLedgerId, loadForLedger, triggerAutoSync]
   );
 
   const saveLedger = useCallback(
@@ -362,8 +372,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await upsertLedger(db, ledger);
       }
       await loadForLedger(activeLedgerId);
+      triggerAutoSync();
     },
-    [activeLedgerId, loadForLedger]
+    [activeLedgerId, loadForLedger, triggerAutoSync]
   );
 
   const saveBudget = useCallback(
@@ -375,8 +386,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await upsertBudget(db, budget);
       }
       await loadForLedger(activeLedgerId);
+      triggerAutoSync();
     },
-    [activeLedgerId, loadForLedger]
+    [activeLedgerId, loadForLedger, triggerAutoSync]
   );
 
   const saveRecurringTemplate = useCallback(
@@ -388,8 +400,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await upsertRecurringTemplate(db, tpl);
       }
       await loadForLedger(activeLedgerId);
+      triggerAutoSync();
     },
-    [activeLedgerId, loadForLedger]
+    [activeLedgerId, loadForLedger, triggerAutoSync]
   );
 
   const saveExchangeRate = useCallback(
@@ -421,9 +434,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       const session = await authenticateWithEmail(params);
       setAuthSession(session);
       setAvatarId(session.user.avatar_id);
+      triggerAutoSync();
       return session;
     },
-    []
+    [triggerAutoSync]
   );
 
   const updateAvatar = useCallback(async (nextAvatar: AvatarId, name?: string) => {
@@ -433,7 +447,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     if (updatedSession) {
       setAuthSession(updatedSession);
     }
-  }, []);
+    triggerAutoSync();
+  }, [triggerAutoSync]);
 
   const saveBackendApiUrl = useCallback(async (url: string) => {
     const cleaned = await setCustomApiUrl(url);
@@ -445,9 +460,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       const session = await exchangeGoogleTokenForSession(params);
       setAuthSession(session);
       setAvatarId(session.user.avatar_id);
+      triggerAutoSync();
       return session;
     },
-    []
+    [triggerAutoSync]
   );
 
   const signOutGoogle = useCallback(async () => {

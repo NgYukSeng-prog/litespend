@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { notify } from '../src/utils/notify';
 import {
   ActivityIndicator,
   Platform,
@@ -21,6 +20,7 @@ import {
 import * as FileSystem from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
 import {
+  AlertCircle,
   AlertTriangle,
   Check,
   Mic,
@@ -30,7 +30,7 @@ import {
 } from 'lucide-react-native';
 import { useTheme } from '../src/theme/ThemeContext';
 import { useAppData } from '../src/state/AppDataContext';
-import { formatMoney, toMinorUnits } from '../src/domain/accounting/money';
+import { formatMoney, getCurrencyInfo, toMinorUnits } from '../src/domain/accounting/money';
 import { getTodayIso } from '../src/utils/id';
 import type { TransactionType } from '../src/types/domain';
 import {
@@ -41,15 +41,30 @@ import {
 } from '../src/features/voice/voiceParser';
 import {
   isFreeLiveSttSupported,
+  isWebAudioRecorderSupported,
   startFreeLiveStt,
+  startWebMediaRecorder,
   type LiveSttController,
+  type WebAudioRecorderHandle,
 } from '../src/features/voice/freeStt';
 import { VoiceWaveform } from '../src/features/voice/VoiceWaveform';
 import { CategoryIcon } from '../src/components/CategoryIcon';
+import { notify } from '../src/utils/notify';
 
 type ModalStage = 'paywall' | 'recording' | 'parsing' | 'confirm';
 
+const TYPE_LABELS: Record<TransactionType, string> = {
+  expense: 'Expense',
+  income: 'Income',
+  transfer: 'Transfer',
+  reimbursement: 'Split Back',
+};
 const TYPE_CYCLE: TransactionType[] = ['expense', 'income', 'transfer', 'reimbursement'];
+
+const SAMPLE_PHRASES = [
+  'Spent 15.50 on lunch with e-wallet, and 42 for transport on credit card',
+  'Coffee 6.50, groceries 38, and John paid me back 20 for dinner yesterday',
+];
 
 export default function VoiceModal() {
   const { theme } = useTheme();
@@ -69,6 +84,7 @@ export default function VoiceModal() {
   const [transcriptInput, setTranscriptInput] = useState('');
   const [originalTranscript, setOriginalTranscript] = useState('');
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<DraftTransactionItem[]>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [meterLevel, setMeterLevel] = useState(0.35);
@@ -82,8 +98,9 @@ export default function VoiceModal() {
   const recorderState = useAudioRecorderState(audioRecorder, 150);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const sttControllerRef = useRef<LiveSttController | null>(null);
-  const freeSttAvailable = isFreeLiveSttSupported();
+  const webRecorderRef = useRef<WebAudioRecorderHandle | null>(null);
 
+  const freeSttAvailable = isFreeLiveSttSupported();
   const currency = activeLedger?.currency ?? 'USD';
 
   useEffect(() => {
@@ -107,60 +124,102 @@ export default function VoiceModal() {
     };
   }, []);
 
-  const startRecording = async () => {
-    // 1. On Web (Chrome/Edge/Safari), start 100% Free Live Web Speech STT immediately
-    if (Platform.OS === 'web' && freeSttAvailable) {
-      const controller = startFreeLiveStt({
-        onTranscript: (fullText) => {
-          setTranscriptInput(fullText);
-          setMeterLevel(0.45 + Math.random() * 0.45);
-        },
-        onError: () => {
-          setIsLiveListening(false);
-        },
-        onEnd: () => {
-          setIsLiveListening(false);
-        },
-      });
-      if (controller) {
-        sttControllerRef.current = controller;
-        setIsLiveListening(true);
-        setElapsedSec(0);
-        if (timerRef.current) clearInterval(timerRef.current);
-        timerRef.current = setInterval(() => {
-          setElapsedSec((s) => s + 1);
-        }, 1000);
-        return;
-      }
-    }
-
-    // 2. Native iOS / Android: use expo-audio recorder
-    try {
-      const perm = await AudioModule.requestRecordingPermissionsAsync();
-      if (!perm.granted) {
-        notify(
-          'Microphone Permission Required',
-          'Enable microphone access or type/paste your spoken note below.'
-        );
-        return;
-      }
-      await audioRecorder.prepareToRecordAsync();
-      audioRecorder.record();
-      setIsLiveListening(true);
-      setElapsedSec(0);
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-      timerRef.current = setInterval(() => {
-        setElapsedSec((s) => s + 1);
-      }, 1000);
-    } catch {
-      notify(
-        'Audio Recorder Unavailable',
-        'You can still type or paste a multi-expense transcript below to test AI splitting.'
-      );
-    }
+  const beginTimer = () => {
+    setElapsedSec(0);
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = setInterval(() => {
+      setElapsedSec((s) => s + 1);
+    }, 1000);
   };
 
-  const stopAndParse = async () => {
+  const handleStartRecording = () => {
+    setStatusError(null);
+
+    if (Platform.OS === 'web') {
+      let startedSomething = false;
+
+      // 1. Synchronous start for Free Live Web Speech STT (required for iOS Safari)
+      if (freeSttAvailable) {
+        try {
+          const controller = startFreeLiveStt({
+            onStart: () => {
+              setIsLiveListening(true);
+            },
+            onTranscript: (fullText) => {
+              setTranscriptInput(fullText);
+              setMeterLevel(0.45 + Math.random() * 0.45);
+            },
+            onError: (errCode) => {
+              if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+                setStatusError(
+                  'Microphone / Speech permission blocked in browser. Allow microphone access or type/tap an example below.'
+                );
+              }
+            },
+            onEnd: () => {
+              setIsLiveListening(false);
+            },
+          });
+          if (controller) {
+            sttControllerRef.current = controller;
+            startedSomething = true;
+            setIsLiveListening(true);
+            beginTimer();
+          }
+        } catch {
+          // Fall through to MediaRecorder below
+        }
+      }
+
+      // 2. If SpeechRecognition isn't available, record audio via browser MediaRecorder
+      if (!startedSomething && isWebAudioRecorderSupported()) {
+        setIsLiveListening(true);
+        beginTimer();
+        void startWebMediaRecorder()
+          .then((handle) => {
+            webRecorderRef.current = handle;
+          })
+          .catch(() => {
+            setIsLiveListening(false);
+            if (timerRef.current) clearInterval(timerRef.current);
+            setStatusError(
+              'Could not access microphone. Please allow mic permission in browser settings, or type below.'
+            );
+          });
+        return;
+      }
+
+      if (!startedSomething) {
+        setStatusError(
+          'Live microphone speech is not supported in this browser. Type your expenses below or tap an example.'
+        );
+      }
+      return;
+    }
+
+    // Native iOS / Android via expo-audio
+    void (async () => {
+      try {
+        const perm = await AudioModule.requestRecordingPermissionsAsync();
+        if (!perm.granted) {
+          setStatusError(
+            'Microphone permission denied. Enable it in Settings or type your expenses below.'
+          );
+          return;
+        }
+        await audioRecorder.prepareToRecordAsync();
+        audioRecorder.record();
+        setIsLiveListening(true);
+        beginTimer();
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      } catch {
+        setStatusError('Microphone unavailable. You can type or tap an example below.');
+      }
+    })();
+  };
+
+  const stopAndParse = async (overrideText?: string) => {
+    setStatusError(null);
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -172,7 +231,16 @@ export default function VoiceModal() {
     setIsLiveListening(false);
 
     let audioBase64: string | undefined;
-    if (recorderState.isRecording) {
+    let audioMimeType = 'audio/m4a';
+
+    if (webRecorderRef.current) {
+      const recorded = await webRecorderRef.current.stopAndReadBase64();
+      webRecorderRef.current = null;
+      if (recorded) {
+        audioBase64 = recorded.base64;
+        audioMimeType = recorded.mimeType;
+      }
+    } else if (Platform.OS !== 'web' && recorderState.isRecording) {
       try {
         await audioRecorder.stop();
         const uri = audioRecorder.uri;
@@ -186,26 +254,37 @@ export default function VoiceModal() {
       }
     }
 
-    const fallbackSample =
-      transcriptInput.trim() ||
-      (!audioBase64
-        ? 'First, I spent 15.50 on lunch using my e-wallet. Second, I paid 42 for transport with my credit card.'
-        : '');
+    const spokenText = (overrideText ?? transcriptInput).trim();
+    if (!spokenText && !audioBase64) {
+      setStatusError(
+        'Nothing recorded or typed yet. Speak into your mic, type expenses above, or tap a sample phrase.'
+      );
+      return;
+    }
 
     setStage('parsing');
 
     try {
       const { response } = await parseVoiceTransactions({
         audioBase64,
-        audioMimeType: 'audio/m4a',
-        transcript: fallbackSample,
+        audioMimeType,
+        transcript: spokenText || undefined,
         categories,
         accounts,
         defaultCurrency: currency,
         currentDateIso: getTodayIso(),
       });
 
-      setOriginalTranscript(response.original_transcript || fallbackSample);
+      if (response.transactions.length === 0) {
+        setStage('recording');
+        setStatusError(
+          response.warnings[0] ||
+            'Could not detect any expense amounts. Try saying something like "Spent 12 on coffee and 25 on lunch".'
+        );
+        return;
+      }
+
+      setOriginalTranscript(response.original_transcript || spokenText);
       setWarnings(response.warnings);
       const nextDrafts = buildDraftItemsFromVoiceResponse(
         response,
@@ -216,11 +295,10 @@ export default function VoiceModal() {
       setDrafts(nextDrafts);
       setStage('confirm');
     } catch (err) {
-      notify(
-        'Parsing Failed',
-        err instanceof Error ? err.message : 'Unable to parse voice recording.'
-      );
       setStage('recording');
+      setStatusError(
+        err instanceof Error ? err.message : 'Unable to parse your voice recording.'
+      );
     }
   };
 
@@ -308,10 +386,10 @@ export default function VoiceModal() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Sparkles size={18} color={theme.colors.voiceMicBg} />
             <Text style={[styles.sheetTitle, { color: theme.colors.textPrimary }]}>
-              AI Voice Batch Logger
+              AI Voice Logger
             </Text>
           </View>
-          <Pressable onPress={() => router.back()} hitSlop={8}>
+          <Pressable onPress={() => router.back()} hitSlop={10}>
             <X size={22} color={theme.colors.textPrimary} />
           </Pressable>
         </View>
@@ -323,10 +401,10 @@ export default function VoiceModal() {
               <Mic size={32} color="#FFFFFF" />
             </View>
             <Text style={[styles.heroTitle, { color: theme.colors.textPrimary }]}>
-              Speak 10 Expenses in 10 Seconds
+              Speak Multiple Expenses in One Go
             </Text>
             <Text style={[styles.heroSub, { color: theme.colors.textSecondary }]}>
-              LiteSpend Pro splits natural speech into separate, editable transaction cards—with relative dates, self-corrections, and one-tap batch commit. Zero ads, ever.
+              Pro splits natural speech into clean, editable cards—handling amounts, dates, categories, and self-corrections automatically.
             </Text>
             <Pressable
               onPress={() => void toggleDevPro(true)}
@@ -335,7 +413,7 @@ export default function VoiceModal() {
                 { backgroundColor: theme.colors.voiceMicBg, borderRadius: theme.radii.button },
               ]}
             >
-              <Text style={styles.primaryBtnText}>Unlock Pro (Dev Pro Toggle)</Text>
+              <Text style={styles.primaryBtnText}>Activate Pro Mode (Free Trial)</Text>
             </Pressable>
             <Pressable onPress={() => router.back()} style={{ paddingVertical: 10 }}>
               <Text style={{ color: theme.colors.textMuted, fontWeight: '600' }}>Maybe Later</Text>
@@ -345,24 +423,20 @@ export default function VoiceModal() {
 
         {/* VOICE RECORDING STAGE */}
         {stage === 'recording' && (
-          <ScrollView contentContainerStyle={styles.recordingBody}>
-            <View
-              style={[
-                styles.hintCard,
-                {
-                  backgroundColor: theme.colors.surfaceElevated,
-                  borderColor: theme.colors.border,
-                  borderRadius: theme.radii.card,
-                },
-              ]}
-            >
-              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.accent }}>
-                TRY SAYING:
-              </Text>
-              <Text style={{ fontSize: 13, color: theme.colors.textPrimary, lineHeight: 20 }}>
-                “First, I spent 12 on coffee by e-wallet. Second, 45 for groceries on my credit card. Yesterday John paid me back 20 for dinner.”
-              </Text>
-            </View>
+          <ScrollView contentContainerStyle={styles.recordingBody} keyboardShouldPersistTaps="handled">
+            {statusError && (
+              <View
+                style={[
+                  styles.errorBox,
+                  { backgroundColor: theme.colors.dangerSoft, borderRadius: theme.radii.input },
+                ]}
+              >
+                <AlertCircle size={16} color={theme.colors.danger} />
+                <Text style={{ flex: 1, fontSize: 12, fontWeight: '600', color: theme.colors.danger }}>
+                  {statusError}
+                </Text>
+              </View>
+            )}
 
             <VoiceWaveform
               isRecording={isLiveListening || recorderState.isRecording}
@@ -372,18 +446,17 @@ export default function VoiceModal() {
 
             <Text style={[styles.timerText, { color: theme.colors.textPrimary }]}>
               {isLiveListening || recorderState.isRecording
-                ? `Listening (Free Live STT) · ${formatTimer(elapsedSec)}`
+                ? `Listening… ${formatTimer(elapsedSec)}`
                 : freeSttAvailable
-                ? 'Free Live Speech-to-Text Ready'
-                : 'Ready to Record or Type'}
+                ? 'Tap Speak and talk naturally'
+                : 'Speak or type your expenses below'}
             </Text>
 
-            {/* Live Transcript Preview / Editable Fallback */}
             <TextInput
               value={transcriptInput}
               onChangeText={setTranscriptInput}
               multiline
-              placeholder="Live transcript appears here as you speak (or type/paste a note)…"
+              placeholder="Words appear here as you speak (or type directly: e.g. Coffee 6.50, lunch 15.50 on e-wallet)…"
               placeholderTextColor={theme.colors.textMuted}
               style={[
                 styles.transcriptBox,
@@ -397,27 +470,17 @@ export default function VoiceModal() {
             />
 
             <View style={styles.controlsRow}>
-              <Pressable
-                onPress={() => router.back()}
-                style={[
-                  styles.cancelBtn,
-                  { borderColor: theme.colors.border, borderRadius: theme.radii.button },
-                ]}
-              >
-                <Text style={{ fontWeight: '700', color: theme.colors.textSecondary }}>Cancel</Text>
-              </Pressable>
-
               {!isLiveListening && !recorderState.isRecording ? (
                 <>
                   <Pressable
-                    onPress={() => void startRecording()}
+                    onPress={handleStartRecording}
                     style={[
                       styles.recordBtn,
                       { backgroundColor: theme.colors.voiceMicBg, borderRadius: theme.radii.button },
                     ]}
                   >
                     <Mic size={18} color="#FFFFFF" />
-                    <Text style={styles.primaryBtnText}>Record</Text>
+                    <Text style={styles.primaryBtnText}>Speak</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => void stopAndParse()}
@@ -427,7 +490,9 @@ export default function VoiceModal() {
                     ]}
                   >
                     <Sparkles size={17} color={theme.colors.accentText} />
-                    <Text style={{ fontWeight: '800', color: theme.colors.accentText }}>Parse</Text>
+                    <Text style={{ fontWeight: '800', color: theme.colors.accentText }}>
+                      Split Text
+                    </Text>
                   </Pressable>
                 </>
               ) : (
@@ -443,6 +508,34 @@ export default function VoiceModal() {
                 </Pressable>
               )}
             </View>
+
+            {/* Quick 1-Tap Examples */}
+            <View style={{ gap: 6, marginTop: 4 }}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: theme.colors.textMuted }}>
+                OR TRY AN EXAMPLE:
+              </Text>
+              {SAMPLE_PHRASES.map((phrase, i) => (
+                <Pressable
+                  key={i}
+                  onPress={() => {
+                    setTranscriptInput(phrase);
+                    void stopAndParse(phrase);
+                  }}
+                  style={[
+                    styles.exampleChip,
+                    {
+                      backgroundColor: theme.colors.surfaceElevated,
+                      borderColor: theme.colors.border,
+                      borderRadius: theme.radii.input,
+                    },
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, color: theme.colors.textSecondary }}>
+                    “{phrase}”
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
           </ScrollView>
         )}
 
@@ -451,29 +544,40 @@ export default function VoiceModal() {
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color={theme.colors.voiceMicBg} />
             <Text style={[styles.heroTitle, { color: theme.colors.textPrimary }]}>
-              Splitting your expenses…
+              Organizing your records…
             </Text>
             <Text style={[styles.heroSub, { color: theme.colors.textSecondary }]}>
-              Matching categories, accounts, relative dates, and self-corrections.
+              Detecting amounts, categories, wallets, and dates.
             </Text>
           </View>
         )}
 
-        {/* EDITABLE BATCH CONFIRMATION SHEET */}
+        {/* REDESIGNED MOBILE-SAFE BATCH CONFIRMATION SHEET */}
         {stage === 'confirm' && (
           <View style={{ flex: 1 }}>
             <ScrollView contentContainerStyle={styles.confirmScroll}>
+              {/* Summary Banner */}
+              <View
+                style={[
+                  styles.summaryStrip,
+                  { backgroundColor: theme.colors.surfaceElevated, borderRadius: theme.radii.input },
+                ]}
+              >
+                <Text style={{ fontSize: 13, fontWeight: '800', color: theme.colors.textPrimary }}>
+                  Review {checkedDrafts.length} of {drafts.length} item{drafts.length > 1 ? 's' : ''}
+                </Text>
+                <Text style={{ fontSize: 14, fontWeight: '800', color: theme.colors.accent }}>
+                  Total {formatMoney(totalCheckedMinor, currency)}
+                </Text>
+              </View>
+
               {originalTranscript ? (
-                <View
-                  style={[
-                    styles.quoteBox,
-                    { backgroundColor: theme.colors.surfaceMuted, borderRadius: theme.radii.input },
-                  ]}
+                <Text
+                  style={{ fontSize: 12, color: theme.colors.textMuted, paddingHorizontal: 2 }}
+                  numberOfLines={2}
                 >
-                  <Text style={{ fontSize: 12, color: theme.colors.textSecondary }}>
-                    “{originalTranscript}”
-                  </Text>
-                </View>
+                  Heard: “{originalTranscript}”
+                </Text>
               ) : null}
 
               {warnings.length > 0 && (
@@ -496,6 +600,16 @@ export default function VoiceModal() {
 
               {drafts.map((draft) => {
                 const cat = categories.find((c) => c.id === draft.categoryId);
+                const currInfo = getCurrencyInfo(draft.currency);
+                const typeColor =
+                  draft.type === 'expense'
+                    ? theme.colors.expense
+                    : draft.type === 'income'
+                    ? theme.colors.income
+                    : draft.type === 'transfer'
+                    ? theme.colors.transfer
+                    : theme.colors.reimbursement;
+
                 return (
                   <View
                     key={draft.draftId}
@@ -503,16 +617,14 @@ export default function VoiceModal() {
                       styles.draftCard,
                       {
                         backgroundColor: theme.colors.surface,
-                        borderColor: draft.selected
-                          ? theme.colors.voiceMicBg
-                          : theme.colors.border,
-                        opacity: draft.selected ? 1 : 0.55,
+                        borderColor: draft.selected ? theme.colors.accent : theme.colors.border,
+                        opacity: draft.selected ? 1 : 0.5,
                         borderRadius: theme.radii.card,
                       },
                     ]}
                   >
-                    <View style={styles.draftTopRow}>
-                      {/* Selection Checkbox */}
+                    {/* Row 1: Checkbox + Editable Note/Merchant + Fixed-Width Amount Box */}
+                    <View style={styles.draftRowTop}>
                       <Pressable
                         onPress={() =>
                           updateDraft(draft.draftId, { selected: !draft.selected })
@@ -521,61 +633,47 @@ export default function VoiceModal() {
                           styles.checkbox,
                           {
                             backgroundColor: draft.selected
-                              ? theme.colors.voiceMicBg
+                              ? theme.colors.accent
                               : 'transparent',
                             borderColor: draft.selected
-                              ? theme.colors.voiceMicBg
+                              ? theme.colors.accent
                               : theme.colors.border,
                           },
                         ]}
                       >
-                        {draft.selected && <Check size={14} color="#FFFFFF" />}
+                        {draft.selected && <Check size={13} color={theme.colors.accentText} />}
                       </Pressable>
 
-                      {/* Tappable Type Pill */}
-                      <Pressable
-                        onPress={() => {
-                          const nextType =
-                            TYPE_CYCLE[(TYPE_CYCLE.indexOf(draft.type) + 1) % TYPE_CYCLE.length];
-                          updateDraft(draft.draftId, { type: nextType });
-                        }}
+                      <TextInput
+                        value={draft.merchantOrNote}
+                        onChangeText={(val) =>
+                          updateDraft(draft.draftId, { merchantOrNote: val })
+                        }
+                        placeholder="Item note"
+                        placeholderTextColor={theme.colors.textMuted}
                         style={[
-                          styles.typePill,
+                          styles.noteTitleInput,
+                          { color: theme.colors.textPrimary },
+                        ]}
+                      />
+
+                      <View
+                        style={[
+                          styles.amountPillBox,
                           {
-                            backgroundColor:
-                              draft.type === 'expense'
-                                ? theme.colors.expenseSoft
-                                : draft.type === 'income'
-                                ? theme.colors.incomeSoft
-                                : draft.type === 'transfer'
-                                ? theme.colors.transferSoft
-                                : theme.colors.reimbursementSoft,
+                            backgroundColor: theme.colors.surfaceElevated,
+                            borderColor: theme.colors.border,
                           },
                         ]}
                       >
                         <Text
                           style={{
-                            fontSize: 11,
-                            fontWeight: '800',
-                            textTransform: 'capitalize',
-                            color:
-                              draft.type === 'expense'
-                                ? theme.colors.expense
-                                : draft.type === 'income'
-                                ? theme.colors.income
-                                : draft.type === 'transfer'
-                                ? theme.colors.transfer
-                                : theme.colors.reimbursement,
+                            fontSize: 13,
+                            fontWeight: '700',
+                            color: typeColor,
                           }}
                         >
-                          {draft.type}
-                        </Text>
-                      </Pressable>
-
-                      {/* Inline Editable Amount */}
-                      <View style={styles.inlineAmount}>
-                        <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.textMuted }}>
-                          {draft.currency}
+                          {currInfo.symbol}
                         </Text>
                         <TextInput
                           value={String(draft.amount)}
@@ -583,47 +681,41 @@ export default function VoiceModal() {
                             updateDraft(draft.draftId, { amount: Number(val) || 0 })
                           }
                           keyboardType="decimal-pad"
-                          style={[
-                            styles.amountInput,
-                            { color: theme.colors.textPrimary },
-                          ]}
+                          style={[styles.amountInput, { color: typeColor }]}
                         />
                       </View>
                     </View>
 
-                    {/* Editable Merchant / Note */}
-                    <TextInput
-                      value={draft.merchantOrNote}
-                      onChangeText={(val) =>
-                        updateDraft(draft.draftId, { merchantOrNote: val })
-                      }
-                      style={[
-                        styles.noteInput,
-                        {
-                          color: theme.colors.textPrimary,
-                          backgroundColor: theme.colors.surfaceMuted,
-                          borderRadius: theme.radii.input,
-                        },
-                      ]}
-                    />
-
-                    {/* Tappable Category, Account (with Auto-selected pill), and Date */}
+                    {/* Row 2: Clean Tappable Metadata Pills */}
                     <View style={styles.metaRow}>
+                      <Pressable
+                        onPress={() => {
+                          const nextType =
+                            TYPE_CYCLE[(TYPE_CYCLE.indexOf(draft.type) + 1) % TYPE_CYCLE.length];
+                          updateDraft(draft.draftId, { type: nextType });
+                        }}
+                        style={[styles.metaPill, { backgroundColor: `${typeColor}1E` }]}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: typeColor }}>
+                          {TYPE_LABELS[draft.type]}
+                        </Text>
+                      </Pressable>
+
                       {draft.type !== 'transfer' && (
                         <Pressable
                           onPress={() => cycleCategory(draft)}
                           style={[
                             styles.metaPill,
-                            { backgroundColor: theme.colors.surfaceElevated },
+                            { backgroundColor: theme.colors.surfaceMuted },
                           ]}
                         >
                           <CategoryIcon
                             name={cat?.icon ?? 'tag'}
-                            size={13}
+                            size={12}
                             color={cat?.color ?? theme.colors.accent}
                           />
                           <Text
-                            style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}
+                            style={{ fontSize: 11, fontWeight: '700', color: theme.colors.textPrimary }}
                           >
                             {draft.categoryName}
                           </Text>
@@ -634,21 +726,15 @@ export default function VoiceModal() {
                         onPress={() => cycleAccount(draft)}
                         style={[
                           styles.metaPill,
-                          { backgroundColor: theme.colors.surfaceElevated },
+                          { backgroundColor: theme.colors.surfaceMuted },
                         ]}
                       >
                         <Text
-                          style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}
+                          style={{ fontSize: 11, fontWeight: '700', color: theme.colors.textPrimary }}
                         >
                           {draft.accountName}
+                          {draft.isAccountAutoSelected ? ' (Auto)' : ''}
                         </Text>
-                        {draft.isAccountAutoSelected && (
-                          <View style={[styles.autoPill, { backgroundColor: theme.colors.accentSoft }]}>
-                            <Text style={{ fontSize: 9, fontWeight: '800', color: theme.colors.accent }}>
-                              Auto-selected
-                            </Text>
-                          </View>
-                        )}
                       </Pressable>
 
                       <TextInput
@@ -657,7 +743,7 @@ export default function VoiceModal() {
                         style={[
                           styles.datePill,
                           {
-                            backgroundColor: theme.colors.surfaceElevated,
+                            backgroundColor: theme.colors.surfaceMuted,
                             color: theme.colors.textSecondary,
                           },
                         ]}
@@ -679,24 +765,31 @@ export default function VoiceModal() {
               ]}
             >
               <Pressable
+                onPress={() => setStage('recording')}
+                style={[
+                  styles.backMiniBtn,
+                  { borderColor: theme.colors.border, borderRadius: theme.radii.button },
+                ]}
+              >
+                <Text style={{ fontWeight: '700', color: theme.colors.textSecondary }}>Re-try</Text>
+              </Pressable>
+              <Pressable
                 onPress={() => void handleConfirmAll()}
                 disabled={checkedDrafts.length === 0 || committing}
                 style={[
                   styles.primaryBtn,
                   {
+                    flex: 1,
                     backgroundColor:
-                      checkedDrafts.length > 0 ? theme.colors.voiceMicBg : theme.colors.border,
+                      checkedDrafts.length > 0 ? theme.colors.accent : theme.colors.border,
                     borderRadius: theme.radii.button,
                   },
                 ]}
               >
-                <Text style={styles.primaryBtnText}>
+                <Text style={{ color: theme.colors.accentText, fontSize: 14, fontWeight: '800' }}>
                   {committing
-                    ? 'Saving Batch…'
-                    : `Confirm & Add All (${checkedDrafts.length} items · Total ${formatMoney(
-                        totalCheckedMinor,
-                        currency
-                      )})`}
+                    ? 'Saving…'
+                    : `Confirm & Add (${checkedDrafts.length})`}
                 </Text>
               </Pressable>
             </View>
@@ -714,8 +807,8 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    maxHeight: '90%',
-    minHeight: '62%',
+    maxHeight: '92%',
+    minHeight: '64%',
     paddingTop: 16,
   },
   sheetHeader: {
@@ -741,24 +834,17 @@ const styles = StyleSheet.create({
   },
   heroTitle: { fontSize: 20, fontWeight: '800', textAlign: 'center' },
   heroSub: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
-  recordingBody: { paddingHorizontal: 20, paddingBottom: 24, gap: 16 },
-  hintCard: { borderWidth: 1, padding: 14, gap: 6 },
+  recordingBody: { paddingHorizontal: 20, paddingBottom: 24, gap: 14 },
+  errorBox: { flexDirection: 'row', gap: 8, padding: 10, alignItems: 'center' },
   timerText: { textAlign: 'center', fontSize: 15, fontWeight: '700' },
   transcriptBox: {
     borderWidth: 1,
     padding: 12,
-    minHeight: 74,
+    minHeight: 78,
     fontSize: 14,
     textAlignVertical: 'top',
   },
   controlsRow: { flexDirection: 'row', gap: 10 },
-  cancelBtn: {
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   recordBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -767,18 +853,29 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 14,
   },
+  exampleChip: { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10 },
   primaryBtn: {
-    width: '100%',
-    paddingVertical: 15,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
   primaryBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
-  confirmScroll: { paddingHorizontal: 16, paddingBottom: 20, gap: 12 },
-  quoteBox: { padding: 10 },
+  confirmScroll: { paddingHorizontal: 16, paddingBottom: 20, gap: 10 },
+  summaryStrip: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
   warningBox: { flexDirection: 'row', gap: 8, padding: 10, alignItems: 'flex-start' },
-  draftCard: { borderWidth: 1.5, padding: 14, gap: 10 },
-  draftTopRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  draftCard: { borderWidth: 1.5, padding: 12, gap: 10 },
+  draftRowTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   checkbox: {
     width: 22,
     height: 22,
@@ -786,42 +883,62 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
-  typePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
-  inlineAmount: {
-    marginLeft: 'auto',
+  noteTitleInput: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 14,
+    fontWeight: '700',
+    paddingVertical: 4,
+  },
+  amountPillBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 2,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    width: 96,
+    flexShrink: 0,
   },
   amountInput: {
-    fontSize: 17,
+    width: 62,
+    fontSize: 15,
     fontWeight: '800',
-    minWidth: 56,
     textAlign: 'right',
-    paddingVertical: 2,
+    padding: 0,
   },
-  noteInput: { paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, fontWeight: '600' },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
   metaPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
+    gap: 4,
+    paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: 999,
   },
-  autoPill: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 999 },
   datePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: 999,
     fontSize: 11,
     fontWeight: '700',
+    width: 92,
+    textAlign: 'center',
   },
   stickyFooter: {
     borderTopWidth: 1,
     paddingHorizontal: 16,
     paddingVertical: 12,
+    flexDirection: 'row',
+    gap: 10,
+    alignItems: 'center',
+  },
+  backMiniBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    borderWidth: 1,
   },
 });

@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { notify } from '../../src/utils/notify';
 import {
   Pressable,
   ScrollView,
@@ -13,13 +12,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
   BookOpen,
+  Check,
   Download,
   LogIn,
   LogOut,
   Moon,
   Palette,
   Plus,
-  RefreshCw,
   Sparkles,
   Sun,
 } from 'lucide-react-native';
@@ -27,9 +26,10 @@ import { useTheme } from '../../src/theme/ThemeContext';
 import { useAppData } from '../../src/state/AppDataContext';
 import { SUPPORTED_CURRENCIES } from '../../src/domain/accounting/money';
 import { createId } from '../../src/utils/id';
+import { notify } from '../../src/utils/notify';
 import { AnimatedAvatar } from '../../src/components/AnimatedAvatar';
 import { AvatarPicker } from '../../src/components/AvatarPicker';
-import { testNeonBackendHealth } from '../../src/services/googleAuth';
+import type { AvatarId } from '../../src/types/domain';
 
 export default function SettingsScreen() {
   const { theme, preset, mode, setPreset, setMode } = useTheme();
@@ -45,35 +45,30 @@ export default function SettingsScreen() {
     saveLedger,
     setActiveLedgerId,
     updateAvatar,
-    saveBackendApiUrl,
     signOutGoogle,
-    syncNow,
   } = useAppData();
   const router = useRouter();
 
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
-  const [showApiConfig, setShowApiConfig] = useState(false);
-  const [apiInput, setApiInput] = useState(backendApiUrl);
-  const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const [syncing, setSyncing] = useState(false);
+  const [draftAvatar, setDraftAvatar] = useState<AvatarId>(
+    authSession?.user.avatar_id ?? avatarId
+  );
+  const [draftName, setDraftName] = useState<string>(authSession?.user.name ?? '');
+  const [savedToast, setSavedToast] = useState<string | null>(null);
+
   const [showNewLedger, setShowNewLedger] = useState(false);
   const [newLedgerName, setNewLedgerName] = useState('');
   const [newLedgerCurrency, setNewLedgerCurrency] = useState('USD');
 
-  const handleSyncNow = async () => {
-    setSyncing(true);
-    try {
-      const res = await syncNow();
-      setSyncMessage(res.message);
-    } finally {
-      setSyncing(false);
-    }
-  };
-
-  const handleConnectServer = async () => {
-    await saveBackendApiUrl(apiInput);
-    const res = await testNeonBackendHealth(apiInput);
-    setSyncMessage(res.message);
+  const handleSaveProfile = async () => {
+    await updateAvatar(draftAvatar, draftName.trim() || undefined);
+    setShowAvatarPicker(false);
+    setSavedToast(
+      backendApiUrl && authSession
+        ? 'Profile saved and synced automatically.'
+        : 'Profile saved!'
+    );
+    setTimeout(() => setSavedToast(null), 3000);
   };
 
   const handleCreateLedger = async () => {
@@ -116,7 +111,7 @@ export default function SettingsScreen() {
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Settings</Text>
 
-        {/* 1. Account, Animated Avatar & NeonDB Sync */}
+        {/* 1. Clean Account & Avatar Profile Card (Auto-syncs on Save) */}
         <View
           style={[
             styles.card,
@@ -128,8 +123,17 @@ export default function SettingsScreen() {
           ]}
         >
           <View style={styles.rowHeader}>
-            <Pressable onPress={() => setShowAvatarPicker((v) => !v)}>
-              <AnimatedAvatar avatarId={authSession?.user.avatar_id ?? avatarId} size={54} />
+            <Pressable
+              onPress={() => {
+                setDraftAvatar(authSession?.user.avatar_id ?? avatarId);
+                setDraftName(authSession?.user.name ?? '');
+                setShowAvatarPicker((v) => !v);
+              }}
+            >
+              <AnimatedAvatar
+                avatarId={showAvatarPicker ? draftAvatar : authSession?.user.avatar_id ?? avatarId}
+                size={54}
+              />
             </Pressable>
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.textPrimary }}>
@@ -137,24 +141,61 @@ export default function SettingsScreen() {
               </Text>
               <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
                 {authSession
-                  ? `${authSession.user.email} (${
-                      authSession.mode === 'neondb' ? 'NeonDB Cloud' : 'Local Device'
-                    })`
-                  : 'Sign in or create an account to save your profile & NeonDB data.'}
+                  ? `${authSession.user.email} · Auto-saved`
+                  : 'Sign in to back up and sync your records automatically.'}
               </Text>
-              <Pressable onPress={() => setShowAvatarPicker((v) => !v)}>
+              <Pressable
+                onPress={() => {
+                  setDraftAvatar(authSession?.user.avatar_id ?? avatarId);
+                  setDraftName(authSession?.user.name ?? '');
+                  setShowAvatarPicker((v) => !v);
+                }}
+              >
                 <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.accent, marginTop: 3 }}>
-                  {showAvatarPicker ? 'Hide Avatar Picker' : 'Change Animated Avatar'}
+                  {showAvatarPicker ? 'Cancel Editing' : 'Edit Profile & Mascot'}
                 </Text>
               </Pressable>
             </View>
           </View>
 
           {showAvatarPicker && (
-            <AvatarPicker
-              selected={authSession?.user.avatar_id ?? avatarId}
-              onSelect={(id) => void updateAvatar(id)}
-            />
+            <View style={{ gap: 10 }}>
+              {authSession && (
+                <TextInput
+                  value={draftName}
+                  onChangeText={setDraftName}
+                  placeholder="Display Name"
+                  placeholderTextColor={theme.colors.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: theme.colors.surfaceMuted,
+                      color: theme.colors.textPrimary,
+                      borderRadius: theme.radii.input,
+                    },
+                  ]}
+                />
+              )}
+              <AvatarPicker selected={draftAvatar} onSelect={setDraftAvatar} />
+              <Pressable
+                onPress={() => void handleSaveProfile()}
+                style={[
+                  styles.actionBtn,
+                  { backgroundColor: theme.colors.accent, borderRadius: theme.radii.button },
+                ]}
+              >
+                <Check size={16} color={theme.colors.accentText} />
+                <Text style={{ fontWeight: '800', color: theme.colors.accentText }}>
+                  Save Changes
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          {savedToast && (
+            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.income }}>
+              {savedToast}
+            </Text>
           )}
 
           {!authSession ? (
@@ -171,74 +212,16 @@ export default function SettingsScreen() {
               </Text>
             </Pressable>
           ) : (
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Pressable
-                onPress={() => void handleSyncNow()}
-                disabled={syncing}
-                style={[
-                  styles.choiceBtn,
-                  { backgroundColor: theme.colors.accent, borderRadius: theme.radii.button },
-                ]}
-              >
-                <RefreshCw size={15} color={theme.colors.accentText} />
-                <Text style={{ fontWeight: '700', color: theme.colors.accentText }}>
-                  {syncing ? 'Syncing…' : 'Sync to NeonDB'}
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => void signOutGoogle()}
-                style={[
-                  styles.signOutBtn,
-                  { backgroundColor: theme.colors.surfaceMuted, borderRadius: theme.radii.button },
-                ]}
-              >
-                <LogOut size={15} color={theme.colors.danger} />
-                <Text style={{ fontWeight: '700', color: theme.colors.danger }}>Sign Out</Text>
-              </Pressable>
-            </View>
-          )}
-
-          <Pressable onPress={() => setShowApiConfig((v) => !v)}>
-            <Text style={{ fontSize: 11, fontWeight: '700', color: theme.colors.transfer }}>
-              {backendApiUrl
-                ? `Backend Server: ${backendApiUrl} (Tap to edit)`
-                : 'Configure NeonDB API Server URL'}
-            </Text>
-          </Pressable>
-
-          {showApiConfig && (
-            <View style={{ gap: 8 }}>
-              <TextInput
-                value={apiInput}
-                onChangeText={setApiInput}
-                autoCapitalize="none"
-                placeholder="http://localhost:8787 or https://your-api.vercel.app"
-                placeholderTextColor={theme.colors.textMuted}
-                style={[
-                  styles.input,
-                  {
-                    backgroundColor: theme.colors.surfaceMuted,
-                    color: theme.colors.textPrimary,
-                    borderRadius: theme.radii.input,
-                  },
-                ]}
-              />
-              <Pressable
-                onPress={() => void handleConnectServer()}
-                style={[
-                  styles.actionBtn,
-                  { backgroundColor: theme.colors.transfer, borderRadius: theme.radii.button },
-                ]}
-              >
-                <Text style={{ fontWeight: '700', color: '#FFFFFF' }}>
-                  Save & Verify NeonDB Connection
-                </Text>
-              </Pressable>
-            </View>
-          )}
-
-          {syncMessage && (
-            <Text style={{ fontSize: 12, color: theme.colors.textSecondary }}>{syncMessage}</Text>
+            <Pressable
+              onPress={() => void signOutGoogle()}
+              style={[
+                styles.signOutBtn,
+                { backgroundColor: theme.colors.surfaceMuted, borderRadius: theme.radii.button },
+              ]}
+            >
+              <LogOut size={15} color={theme.colors.danger} />
+              <Text style={{ fontWeight: '700', color: theme.colors.danger }}>Sign Out</Text>
+            </Pressable>
           )}
         </View>
 
@@ -268,17 +251,17 @@ export default function SettingsScreen() {
           <View style={styles.switchRow}>
             <View style={{ flex: 1 }}>
               <Text style={{ fontWeight: '700', color: theme.colors.textPrimary }}>
-                Try Pro Mode (Dev Toggle)
+                Pro Mode Active
               </Text>
               <Text style={{ fontSize: 11, color: theme.colors.textMuted }}>
-                Enable to test Voice Batch Logger immediately.
+                Toggle Pro access for the AI Voice Batch Logger.
               </Text>
             </View>
             <Switch value={entitlement.isPro} onValueChange={(v) => void toggleDevPro(v)} />
           </View>
         </View>
 
-        {/* 3. Theme Templates: Orange (Soft Pastel), Grey (Crisp Minimal), Pink (Blush Pink) */}
+        {/* 3. Theme Templates: Orange, Grey, Pink */}
         <View
           style={[
             styles.card,
@@ -538,7 +521,7 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  scroll: { padding: 16, paddingBottom: 120, gap: 14 },
+  scroll: { padding: 16, paddingBottom: 150, gap: 14 },
   title: { fontSize: 26, fontWeight: '800' },
   card: { borderWidth: 1, padding: 16, gap: 12 },
   rowHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
