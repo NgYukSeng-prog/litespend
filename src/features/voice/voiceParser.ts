@@ -405,10 +405,12 @@ function cleanMerchantNote(clause: string): string {
     )
     // Strip relative date words
     .replace(/\b(?:yesterday|today|tomorrow|\d+\s+days?\s+ago|last\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday))\b/gi, '')
-    // Strip explicit monetary amounts + currency words so only the clean item name remains
+    // Strip explicit monetary amounts + currency words/mishearings so only the clean item name remains
     .replace(/(?:[$€£¥]|rm|s\$)\s*\d+(?:\.\d{1,2})?/gi, '')
-    .replace(/\b\d+(?:\.\d{1,2})?\s*(?:dollars?|bucks?|ringgit|rm|sgd|usd|eur|gbp|yen|cents?)\b/gi, '')
+    .replace(/\b\d+(?:\.\d{1,2})?\s*(?:dollars?|bucks?|ringgit|rm|sgd|usd|eur|gbp|yen|cents?|and\s+get|in\s+get|ring\s+it|bring\s+it)\b/gi, '')
     .replace(/\b\d+(?:\.\d{1,2})?\b/g, '')
+    // Strip standalone currency words/mishearings and filler phrases
+    .replace(/\b(?:and\s+get|in\s+get|ring\s+it|bring\s+it|ringgit|rm|get\s+for\s+my|get\s+for|for\s+my)\b/gi, '')
     .replace(/#\w+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -423,7 +425,7 @@ function cleanMerchantNote(clause: string): string {
         ''
       )
       .replace(
-        /^(?:i\s+have\s+purchased|i\s+purchased|have\s+purchased|purchased|i\s+bought|i\s+spent|i\s+paid|i\s+have\s+it|i\s+have|i'm|i\s+am|is\s+on|was\s+on|is\s+for|was\s+for|spent\s+on|paid\s+for|spend\s+on|in\s+buying|for\s+buying|to\s+buy|on\s+buying|i\s+mean|spent|spend|spending|paid|pay|paying|bought|buy|buying|purchase|drinking|drink|eating|eat|ordered|order|got|cost\s+me)\b[,:\s]*/i,
+        /^(?:i\s+have\s+purchased|i\s+purchased|have\s+purchased|purchased|i\s+bought|i\s+spent|i\s+paid|i\s+have\s+it|i\s+have|i'm|i\s+am|is\s+on|was\s+on|is\s+for|was\s+for|spent\s+on|paid\s+for|spend\s+on|get\s+for\s+my|get\s+for|for\s+my|in\s+buying|for\s+buying|to\s+buy|on\s+buying|i\s+mean|spent|spend|spending|paid|pay|paying|bought|buy|buying|purchase|drinking|drink|eating|eat|ordered|order|got|get|cost\s+me)\b[,:\s]*/i,
         ''
       )
       .replace(/^(?:on|for|at|to|of|in|my|the|a|an|some|it|over)\b[,:\s]*/i, '')

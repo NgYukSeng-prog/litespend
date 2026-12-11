@@ -265,4 +265,18 @@ describe('AI Voice-to-Multi-Expense Parser', () => {
     expect(parsed.transactions[1].amount).toBe(76);
     expect(parsed.transactions[1].category_name).toBe('Dining');
   });
+
+  it('strips phonetic ringgit mishearings ("and get") and filler phrases to produce clean 1-2 word titles', () => {
+    const parsed = parseTranscriptLocally({
+      transcript: 'I have spent 500 and get for my saving',
+      categories: CATEGORIES,
+      accounts: ACCOUNTS,
+      defaultCurrency: 'MYR',
+      currentDateIso: '2026-12-11',
+    });
+
+    expect(parsed.transactions).toHaveLength(1);
+    expect(parsed.transactions[0].merchant_or_note).toBe('Saving');
+    expect(parsed.transactions[0].amount).toBe(500);
+  });
 });
