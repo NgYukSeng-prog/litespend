@@ -34,6 +34,7 @@ import { confirmAction } from '../../src/utils/notify';
 import { CategoryIcon } from '../../src/components/CategoryIcon';
 import { FadeInView } from '../../src/components/FadeInView';
 import { HomeStatRing } from '../../src/components/HomeStatRing';
+import { RemainingBalanceBar } from '../../src/components/RemainingBalanceBar';
 import { AppHeader } from '../../src/components/TopNavMenu';
 
 export default function HomeScreen() {
@@ -197,7 +198,7 @@ export default function HomeScreen() {
               ]}
             >
               <View style={styles.heroTop}>
-                <View>
+                <View style={{ flex: 1 }}>
                   <Text style={[styles.label, { color: theme.colors.textMuted }]}>
                     Your Balance
                   </Text>
@@ -234,6 +235,11 @@ export default function HomeScreen() {
                   )}
                 </View>
               </View>
+
+              <RemainingBalanceBar
+                currentBalanceMinor={netWorth.netWorthMinor}
+                periodExpenseMinor={monthSummary.netExpenseMinor}
+              />
 
               <View style={styles.monthMetricsRow}>
                 <View style={[styles.metricPill, { backgroundColor: theme.colors.incomeSoft }]}>

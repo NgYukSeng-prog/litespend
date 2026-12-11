@@ -46,34 +46,34 @@ function RootNavigator() {
       <Stack
         screenOptions={{
           headerShown: false,
-          animation: 'simple_push',
+          animation: 'none',
           contentStyle: { backgroundColor: theme.colors.background },
         }}
       >
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
+        <Stack.Screen name="onboarding" options={{ gestureEnabled: false, animation: 'none' }} />
         <Stack.Screen
           name="transaction-modal"
-          options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+          options={{ presentation: 'modal', animation: 'none' }}
         />
         <Stack.Screen
           name="account-modal"
-          options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+          options={{ presentation: 'modal', animation: 'none' }}
         />
         <Stack.Screen
           name="voice-modal"
-          options={{ presentation: 'transparentModal', animation: 'fade' }}
+          options={{ presentation: 'transparentModal', animation: 'none' }}
         />
         <Stack.Screen
           name="auth-modal"
-          options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+          options={{ presentation: 'modal', animation: 'none' }}
         />
         <Stack.Screen
           name="plans-modal"
-          options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+          options={{ presentation: 'modal', animation: 'none' }}
         />
-        <Stack.Screen name="privacy" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="support" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="privacy" options={{ animation: 'none' }} />
+        <Stack.Screen name="support" options={{ animation: 'none' }} />
       </Stack>
     </>
   );

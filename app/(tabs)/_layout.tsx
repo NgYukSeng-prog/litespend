@@ -28,7 +28,7 @@ export default function TabsLayout() {
       <Tabs
         screenOptions={{
           headerShown: false,
-          animation: 'shift',
+          animation: 'none',
           tabBarStyle: { display: 'none' },
         }}
       >

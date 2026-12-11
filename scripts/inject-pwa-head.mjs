@@ -10,10 +10,10 @@ if (!fs.existsSync(indexPath)) {
 const baseUrl = (process.env.EXPO_PUBLIC_BASE_URL ?? '').replace(/\/$/, '');
 let html = fs.readFileSync(indexPath, 'utf8');
 
-// Ensure viewport-fit=cover
+// Ensure steady viewport with no zoom + viewport-fit=cover
 html = html.replace(
   /<meta\s+name="viewport"\s+content="[^"]*"\s*\/?>/i,
-  '<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover" />'
+  '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, shrink-to-fit=no, viewport-fit=cover" />'
 );
 
 // Remove any existing apple-touch-icon or manifest links
@@ -28,7 +28,7 @@ const pwaTags = [
   '<meta name="apple-mobile-web-app-title" content="LiteSpend" />',
   '<meta name="theme-color" content="#FAF6F2" />',
   `<link rel="apple-touch-icon" sizes="180x180" href="${baseUrl}/apple-touch-icon.png?v=3" />`,
-  '<style>html, body { background-color: #FAF6F2; }</style>',
+  '<style>html, body { background-color: #FAF6F2; touch-action: manipulation; overscroll-behavior-y: none; } input, textarea, select { font-size: 16px !important; }</style>',
 ].join('\n    ');
 
 html = html.replace('</head>', `    ${pwaTags}\n  </head>`);
