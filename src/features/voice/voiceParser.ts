@@ -49,6 +49,7 @@ export interface DraftTransactionItem {
   selected: boolean;
   type: TransactionType;
   amount: number;
+  amountText?: string;
   currency: string;
   merchantOrNote: string;
   categoryId: string | null;
@@ -796,6 +797,7 @@ export function buildDraftItemsFromVoiceResponse(
       selected: true,
       type: item.type,
       amount: item.amount,
+      amountText: String(item.amount),
       currency: item.currency || resolvedAccount.currency || defaultCurrency,
       merchantOrNote: item.merchant_or_note,
       categoryId: item.type === 'transfer' ? null : matchedCategory?.id ?? null,

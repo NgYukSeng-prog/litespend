@@ -34,6 +34,7 @@ import {
   listTransactions,
   markPlannedTransactionPostedAtomic,
   undoBatchAtomic,
+  updateTransactionAtomic,
   upsertAccount,
   upsertBudget,
   upsertExchangeRate,
@@ -46,6 +47,7 @@ import {
   webDeleteTransaction,
   webMarkPlannedPosted,
   webUndoBatch,
+  webUpdateTransaction,
   webUpsertAccount,
   webUpsertBudget,
   webUpsertExchangeRate,
@@ -128,6 +130,26 @@ interface AppDataContextValue {
   undoLastBatch: () => Promise<void>;
   dismissUndoToast: () => void;
   deleteTransaction: (id: string) => Promise<void>;
+  updateTransaction: (
+    id: string,
+    updates: Partial<
+      Pick<
+        Transaction,
+        | 'type'
+        | 'amountMinor'
+        | 'categoryId'
+        | 'note'
+        | 'tags'
+        | 'dateIso'
+        | 'status'
+        | 'accountId'
+        | 'toAccountId'
+        | 'toAmountMinor'
+        | 'exchangeRate'
+        | 'feeMinor'
+      >
+    >
+  ) => Promise<void>;
   markPlannedPosted: (id: string) => Promise<void>;
   saveAccount: (account: Account) => Promise<void>;
   saveLedger: (ledger: Ledger) => Promise<void>;
@@ -525,6 +547,40 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     [loadForLedger, triggerAutoSync]
   );
 
+  const updateTransaction = useCallback(
+    async (
+      id: string,
+      updates: Partial<
+        Pick<
+          Transaction,
+          | 'type'
+          | 'amountMinor'
+          | 'categoryId'
+          | 'note'
+          | 'tags'
+          | 'dateIso'
+          | 'status'
+          | 'accountId'
+          | 'toAccountId'
+          | 'toAmountMinor'
+          | 'exchangeRate'
+          | 'feeMinor'
+        >
+      >
+    ) => {
+      bumpLocalMutationEpoch();
+      if (useWebFallbackRef.current) {
+        await webUpdateTransaction(id, updates);
+      } else {
+        const db = await getDatabase();
+        await updateTransactionAtomic(db, id, updates);
+      }
+      await loadForLedger(activeLedgerIdRef.current);
+      triggerAutoSync();
+    },
+    [loadForLedger, triggerAutoSync]
+  );
+
   const markPlannedPosted = useCallback(
     async (id: string) => {
       bumpLocalMutationEpoch();
@@ -911,6 +967,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       undoLastBatch,
       dismissUndoToast,
       deleteTransaction,
+      updateTransaction,
       markPlannedPosted,
       saveAccount,
       saveLedger,
@@ -953,6 +1010,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       undoLastBatch,
       dismissUndoToast,
       deleteTransaction,
+      updateTransaction,
       markPlannedPosted,
       saveAccount,
       saveLedger,

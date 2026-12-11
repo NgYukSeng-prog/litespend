@@ -306,6 +306,65 @@ export async function webDeleteTransaction(id: string): Promise<void> {
   });
 }
 
+export async function webUpdateTransaction(
+  id: string,
+  updates: Partial<
+    Pick<
+      Transaction,
+      | 'type'
+      | 'amountMinor'
+      | 'categoryId'
+      | 'note'
+      | 'tags'
+      | 'dateIso'
+      | 'status'
+      | 'accountId'
+      | 'toAccountId'
+      | 'toAmountMinor'
+      | 'exchangeRate'
+      | 'feeMinor'
+    >
+  >
+): Promise<void> {
+  return enqueueWebMutation(async () => {
+    const snap = await readWebSnapshot();
+    const now = Date.now();
+    const idx = snap.transactions.findIndex((t) => t.id === id && t.deletedAt === null);
+    if (idx < 0) return;
+
+    const oldTx = snap.transactions[idx];
+    const nextTx: Transaction = {
+      ...oldTx,
+      ...updates,
+      updatedAt: now,
+    };
+
+    const check = validateTransaction(nextTx);
+    if (!check.valid) throw new Error(check.errors.join(' '));
+
+    const oldToAcc = oldTx.toAccountId
+      ? snap.accounts.find((a) => a.id === oldTx.toAccountId)
+      : undefined;
+    const reverseDeltas = computeAccountBalanceDeltas(oldTx, {
+      direction: -1,
+      toAccountCurrency: oldToAcc?.currency,
+    });
+    snap.accounts = applyDeltasWithTimestamp(snap.accounts, reverseDeltas, now);
+
+    const newToAcc = nextTx.toAccountId
+      ? snap.accounts.find((a) => a.id === nextTx.toAccountId)
+      : undefined;
+    const applyDeltas = computeAccountBalanceDeltas(nextTx, {
+      direction: 1,
+      toAccountCurrency: newToAcc?.currency,
+    });
+    snap.accounts = applyDeltasWithTimestamp(snap.accounts, applyDeltas, now);
+
+    snap.transactions[idx] = nextTx;
+    await writeWebSnapshot(snap);
+  });
+}
+
 export async function webMarkPlannedPosted(id: string): Promise<void> {
   return enqueueWebMutation(async () => {
     const snap = await readWebSnapshot();

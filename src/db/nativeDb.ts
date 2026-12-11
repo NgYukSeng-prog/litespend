@@ -12,6 +12,7 @@ export {
   listTransactions,
   markPlannedTransactionPostedAtomic,
   undoBatchAtomic,
+  updateTransactionAtomic,
   upsertAccount,
   upsertBudget,
   upsertExchangeRate,

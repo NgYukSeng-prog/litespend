@@ -26,6 +26,7 @@ export async function createTransactionAtomic(_db: unknown, _tx: Transaction): P
 export async function commitTransactionBatchAtomic(_db: unknown, _txs: Transaction[]): Promise<void> {}
 export async function undoBatchAtomic(_db: unknown, _batchId: string): Promise<number> { return 0; }
 export async function deleteTransactionAtomic(_db: unknown, _id: string): Promise<void> {}
+export async function updateTransactionAtomic(_db: unknown, _id: string, _updates: Partial<Transaction>): Promise<void> {}
 export async function markPlannedTransactionPostedAtomic(_db: unknown, _id: string): Promise<void> {}
 export async function listBudgets(_db: unknown, _ledgerId: string): Promise<Budget[]> { return []; }
 export async function upsertBudget(_db: unknown, _budget: Budget): Promise<void> {}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { notify } from '../src/utils/notify';
 import {
   Keyboard,
@@ -11,13 +11,14 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Calculator, ChevronDown, ChevronUp, Hash, X } from 'lucide-react-native';
 import { useTheme } from '../src/theme/ThemeContext';
 import { useAppData } from '../src/state/AppDataContext';
 import {
   convertMinorUnits,
   formatMoney,
+  fromMinorUnits,
   getCurrencyInfo,
   toMinorUnits,
 } from '../src/domain/accounting/money';
@@ -39,7 +40,9 @@ const TX_TYPES: Array<{ type: TransactionType; label: string; hint?: string }> =
 
 export default function TransactionModal() {
   const { theme } = useTheme();
-  const { activeLedger, accounts, categories, addTransaction } = useAppData();
+  const { activeLedger, accounts, categories, transactions, addTransaction, updateTransaction } =
+    useAppData();
+  const { transactionId } = useLocalSearchParams<{ transactionId?: string }>();
   const router = useRouter();
   const safeDismiss = () => {
     if (router.canGoBack()) {
@@ -49,10 +52,18 @@ export default function TransactionModal() {
     }
   };
 
+  const editingTx = useMemo(
+    () =>
+      transactionId
+        ? transactions.find((t) => t.id === transactionId && t.deletedAt === null) ?? null
+        : null,
+    [transactionId, transactions]
+  );
+
   const [type, setType] = useState<TransactionType>('expense');
   const [amountExpr, setAmountExpr] = useState('');
   // Calculator opens docked at the bottom like a phone keyboard
-  const [showKeypad, setShowKeypad] = useState(true);
+  const [showKeypad, setShowKeypad] = useState(!transactionId);
   const [showMore, setShowMore] = useState(false);
 
   const [accountId, setAccountId] = useState<string>(accounts[0]?.id ?? '');
@@ -73,6 +84,24 @@ export default function TransactionModal() {
   const [tagInput, setTagInput] = useState('');
   const [dateIso, setDateIso] = useState(getTodayIso());
   const [isPlanned, setIsPlanned] = useState(false);
+
+  const hydratedEditIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!editingTx || hydratedEditIdRef.current === editingTx.id) return;
+    hydratedEditIdRef.current = editingTx.id;
+    setType(editingTx.type);
+    setAmountExpr(String(fromMinorUnits(editingTx.amountMinor, editingTx.currency)));
+    setAccountId(editingTx.accountId);
+    setToAccountId(editingTx.toAccountId ?? '');
+    setFeeStr(String(fromMinorUnits(editingTx.feeMinor, editingTx.currency)));
+    setExchangeRateStr(String(editingTx.exchangeRate || 1));
+    setCategoryId(editingTx.categoryId ?? '');
+    setNote(editingTx.note ?? '');
+    setTags(editingTx.tags ?? []);
+    setDateIso(editingTx.dateIso);
+    setIsPlanned(editingTx.status === 'planned');
+    setShowKeypad(false);
+  }, [editingTx]);
 
   const sourceAccount = useMemo(
     () => accounts.find((a) => a.id === accountId) ?? accounts[0] ?? null,
@@ -139,6 +168,12 @@ export default function TransactionModal() {
       return;
     }
 
+    const cleanDate = dateIso.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      notify('Invalid Date', 'Enter date in YYYY-MM-DD format (e.g. 2026-12-01).');
+      return;
+    }
+
     const effectiveLedgerId = activeLedger?.id ?? 'ledger_personal';
     const effectiveAccountId = sourceAccount?.id ?? '';
     const amountMinor = toMinorUnits(evaluated, currency);
@@ -148,31 +183,50 @@ export default function TransactionModal() {
       type === 'transfer' && destAccount
         ? convertMinorUnits(amountMinor, currency, destAccount.currency, fxRate)
         : null;
+    const resolvedCategoryId =
+      type === 'transfer' ? null : categoryId || visibleCategories[0]?.id || null;
 
     const now = Date.now();
     try {
-      await addTransaction({
-        id: createId('tx'),
-        ledgerId: effectiveLedgerId,
-        type,
-        amountMinor,
-        currency,
-        accountId: effectiveAccountId,
-        toAccountId: type === 'transfer' ? destAccount?.id ?? null : null,
-        toAmountMinor,
-        exchangeRate: fxRate,
-        feeMinor,
-        categoryId: type === 'transfer' ? null : categoryId || visibleCategories[0]?.id || null,
-        note: note.trim(),
-        tags,
-        dateIso,
-        status: isPlanned ? 'planned' : 'posted',
-        batchId: null,
-        recurringTemplateId: null,
-        createdAt: now,
-        updatedAt: now,
-        deletedAt: null,
-      });
+      if (editingTx) {
+        await updateTransaction(editingTx.id, {
+          type,
+          amountMinor,
+          accountId: effectiveAccountId || editingTx.accountId,
+          toAccountId: type === 'transfer' ? destAccount?.id ?? null : null,
+          toAmountMinor,
+          exchangeRate: fxRate,
+          feeMinor,
+          categoryId: resolvedCategoryId,
+          note: note.trim(),
+          tags,
+          dateIso: cleanDate,
+          status: isPlanned ? 'planned' : 'posted',
+        });
+      } else {
+        await addTransaction({
+          id: createId('tx'),
+          ledgerId: effectiveLedgerId,
+          type,
+          amountMinor,
+          currency,
+          accountId: effectiveAccountId,
+          toAccountId: type === 'transfer' ? destAccount?.id ?? null : null,
+          toAmountMinor,
+          exchangeRate: fxRate,
+          feeMinor,
+          categoryId: resolvedCategoryId,
+          note: note.trim(),
+          tags,
+          dateIso: cleanDate,
+          status: isPlanned ? 'planned' : 'posted',
+          batchId: null,
+          recurringTemplateId: null,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        });
+      }
       safeDismiss();
     } catch (err) {
       notify('Could Not Save', err instanceof Error ? err.message : 'Unknown error');
@@ -185,7 +239,9 @@ export default function TransactionModal() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.colors.background }]} edges={['top', 'bottom']}>
       {/* Top Bar */}
       <View style={styles.header}>
-        <Text style={[styles.title, { color: theme.colors.textPrimary }]}>Add Record</Text>
+        <Text style={[styles.title, { color: theme.colors.textPrimary }]}>
+          {editingTx ? 'Edit Record' : 'Add Record'}
+        </Text>
         <Pressable onPress={safeDismiss} hitSlop={10}>
           <X size={22} color={theme.colors.textPrimary} />
         </Pressable>
@@ -441,7 +497,7 @@ export default function TransactionModal() {
           </View>
         )}
 
-        {/* 6. Simple Date Quick Chips + Collapsible "More Options" */}
+        {/* 6. Simple Date Quick Chips + Direct Date Input + Collapsible "More Options" */}
         <View style={styles.dateRow}>
           {[
             { label: 'Today', value: getTodayIso() },
@@ -496,6 +552,29 @@ export default function TransactionModal() {
               <ChevronDown size={14} color={theme.colors.textSecondary} />
             )}
           </Pressable>
+        </View>
+
+        <View style={{ gap: 4 }}>
+          <Text style={[styles.label, { color: theme.colors.textSecondary }]}>
+            Date (YYYY-MM-DD)
+          </Text>
+          <TextInput
+            value={dateIso}
+            onChangeText={setDateIso}
+            onFocus={() => setShowKeypad(false)}
+            placeholder="YYYY-MM-DD"
+            placeholderTextColor={theme.colors.textMuted}
+            maxLength={10}
+            style={[
+              styles.input,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+                color: theme.colors.textPrimary,
+                borderRadius: theme.radii.input,
+              },
+            ]}
+          />
         </View>
 
         {showMore && (
@@ -664,7 +743,11 @@ export default function TransactionModal() {
             ]}
           >
             <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.accentText }}>
-              {isPlanned ? 'Schedule Bill' : `Save ${activeTypeMeta?.label ?? 'Record'}`}
+              {editingTx
+                ? 'Save Changes'
+                : isPlanned
+                ? 'Schedule Bill'
+                : `Save ${activeTypeMeta?.label ?? 'Record'}`}
             </Text>
           </Pressable>
         </View>
@@ -708,7 +791,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 11,
-    fontSize: 14,
+    fontSize: 16,
     minWidth: 0,
     flexShrink: 1,
     maxWidth: '100%',

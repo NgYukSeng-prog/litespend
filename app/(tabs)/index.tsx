@@ -17,6 +17,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Pencil,
   RefreshCcw,
   Trash2,
 } from 'lucide-react-native';
@@ -477,7 +478,13 @@ export default function HomeScreen() {
 
               return (
                 <FadeInView key={tx.id} index={txIndex + 2}>
-                <View
+                <Pressable
+                  onPress={() =>
+                    router.push({
+                      pathname: '/transaction-modal',
+                      params: { transactionId: tx.id },
+                    })
+                  }
                   style={[
                     styles.txCard,
                     {
@@ -524,14 +531,32 @@ export default function HomeScreen() {
                         ? formatMoney(tx.amountMinor, tx.currency)
                         : formatMoney(signedMinor, tx.currency, { showSign: true })}
                     </Text>
-                    <Pressable
-                      onPress={() => confirmDelete(tx.id, tx.note || cat?.name || tx.type)}
-                      hitSlop={8}
-                    >
-                      <Trash2 size={14} color={theme.colors.textMuted} />
-                    </Pressable>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                      <Pressable
+                        onPress={() =>
+                          router.push({
+                            pathname: '/transaction-modal',
+                            params: { transactionId: tx.id },
+                          })
+                        }
+                        hitSlop={8}
+                        accessibilityLabel="Edit record"
+                      >
+                        <Pencil size={14} color={theme.colors.textMuted} />
+                      </Pressable>
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          confirmDelete(tx.id, tx.note || cat?.name || tx.type);
+                        }}
+                        hitSlop={8}
+                        accessibilityLabel="Delete record"
+                      >
+                        <Trash2 size={14} color={theme.colors.textMuted} />
+                      </Pressable>
+                    </View>
                   </View>
-                </View>
+                </Pressable>
                 </FadeInView>
               );
             })}

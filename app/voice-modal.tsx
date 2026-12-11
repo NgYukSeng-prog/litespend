@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -20,6 +21,7 @@ import {
   AlertCircle,
   AlertTriangle,
   Check,
+  ChevronDown,
   Mic,
   Sparkles,
   X,
@@ -110,6 +112,7 @@ export default function VoiceModal() {
   const [meterLevel, setMeterLevel] = useState(0.35);
   const [isLiveListening, setIsLiveListening] = useState(false);
   const [committing, setCommitting] = useState(false);
+  const [categoryPickerDraftId, setCategoryPickerDraftId] = useState<string | null>(null);
 
   const audioRecorder = useAudioRecorder(MONO_VOICE_RECORDING_OPTIONS);
   const recorderState = useAudioRecorderState(audioRecorder, 150);
@@ -548,15 +551,35 @@ export default function VoiceModal() {
     });
   };
 
-  const cycleCategory = (draft: DraftTransactionItem) => {
-    const pool = categories.filter(
-      (c) => c.kind === (draft.type === 'income' ? 'income' : 'expense')
-    );
-    if (pool.length === 0) return;
-    const idx = pool.findIndex((c) => c.id === draft.categoryId);
-    const next = pool[(idx + 1) % pool.length];
-    updateDraft(draft.draftId, { categoryId: next.id, categoryName: next.name });
+  const toggleDraftType = (draft: DraftTransactionItem) => {
+    const nextType: DraftTransactionItem['type'] =
+      draft.type === 'income' ? 'expense' : 'income';
+    const targetKind = nextType === 'income' ? 'income' : 'expense';
+    const currentCat = categories.find((c) => c.id === draft.categoryId);
+    const nextCat =
+      currentCat && currentCat.kind === targetKind
+        ? currentCat
+        : categories.find((c) => c.kind === targetKind) ?? null;
+    updateDraft(draft.draftId, {
+      type: nextType,
+      categoryId: nextCat?.id ?? null,
+      categoryName: nextCat?.name ?? (nextType === 'income' ? 'Other Income' : 'Other'),
+    });
   };
+
+  const pickerDraft = useMemo(
+    () => drafts.find((d) => d.draftId === categoryPickerDraftId) ?? null,
+    [drafts, categoryPickerDraftId]
+  );
+  const pickerCategories = useMemo(
+    () =>
+      pickerDraft
+        ? categories.filter(
+            (c) => c.kind === (pickerDraft.type === 'income' ? 'income' : 'expense')
+          )
+        : [],
+    [categories, pickerDraft]
+  );
 
   const handleConfirmAll = async () => {
     if (checkedDrafts.length === 0) return;
@@ -968,10 +991,15 @@ export default function VoiceModal() {
                           {currInfo.symbol}
                         </Text>
                         <TextInput
-                          value={String(draft.amount)}
-                          onChangeText={(val) =>
-                            updateDraft(draft.draftId, { amount: Number(val) || 0 })
-                          }
+                          value={draft.amountText ?? String(draft.amount)}
+                          onChangeText={(val) => {
+                            const sanitized = val.replace(/[^0-9.]/g, '');
+                            const parsed = Number(sanitized);
+                            updateDraft(draft.draftId, {
+                              amountText: sanitized,
+                              amount: Number.isFinite(parsed) ? parsed : 0,
+                            });
+                          }}
                           keyboardType="decimal-pad"
                           style={[styles.amountInput, { color: typeColor }]}
                         />
@@ -981,21 +1009,17 @@ export default function VoiceModal() {
                     {/* Row 2: Clean Tappable Metadata Pills */}
                     <View style={styles.metaRow}>
                       <Pressable
-                        onPress={() => {
-                          const nextType =
-                            TYPE_CYCLE[(TYPE_CYCLE.indexOf(draft.type) + 1) % TYPE_CYCLE.length];
-                          updateDraft(draft.draftId, { type: nextType });
-                        }}
+                        onPress={() => toggleDraftType(draft)}
                         style={[styles.metaPill, { backgroundColor: `${typeColor}1E` }]}
                       >
-                        <Text style={{ fontSize: 11, fontWeight: '800', color: typeColor }}>
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: typeColor }}>
                           {TYPE_LABELS[draft.type]}
                         </Text>
                       </Pressable>
 
                       {draft.type !== 'transfer' && (
                         <Pressable
-                          onPress={() => cycleCategory(draft)}
+                          onPress={() => setCategoryPickerDraftId(draft.draftId)}
                           style={[
                             styles.metaPill,
                             { backgroundColor: theme.colors.surfaceMuted },
@@ -1007,16 +1031,20 @@ export default function VoiceModal() {
                             color={cat?.color ?? theme.colors.accent}
                           />
                           <Text
-                            style={{ fontSize: 11, fontWeight: '700', color: theme.colors.textPrimary }}
+                            style={{ fontSize: 12, fontWeight: '700', color: theme.colors.textPrimary }}
                           >
                             {draft.categoryName}
                           </Text>
+                          <ChevronDown size={12} color={theme.colors.textMuted} />
                         </Pressable>
                       )}
 
                       <TextInput
                         value={draft.dateIso}
                         onChangeText={(val) => updateDraft(draft.draftId, { dateIso: val })}
+                        placeholder="YYYY-MM-DD"
+                        placeholderTextColor={theme.colors.textMuted}
+                        maxLength={10}
                         style={[
                           styles.datePill,
                           {
@@ -1071,6 +1099,78 @@ export default function VoiceModal() {
               </Pressable>
             </View>
           </View>
+        )}
+
+        {pickerDraft && (
+          <Modal
+            visible
+            transparent
+            animationType="none"
+            onRequestClose={() => setCategoryPickerDraftId(null)}
+          >
+            <Pressable
+              style={{
+                flex: 1,
+                backgroundColor: 'rgba(0,0,0,0.45)',
+                justifyContent: 'flex-end',
+              }}
+              onPress={() => setCategoryPickerDraftId(null)}
+            >
+              <Pressable
+                onPress={(e) => e.stopPropagation()}
+                style={{
+                  backgroundColor: theme.colors.surface,
+                  borderTopLeftRadius: theme.radii.sheet,
+                  borderTopRightRadius: theme.radii.sheet,
+                  padding: 18,
+                  maxHeight: '60%',
+                  gap: 12,
+                }}
+              >
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.textPrimary }}>
+                    Select Category
+                  </Text>
+                  <Pressable onPress={() => setCategoryPickerDraftId(null)} hitSlop={8}>
+                    <X size={20} color={theme.colors.textPrimary} />
+                  </Pressable>
+                </View>
+                <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 16 }}>
+                  {pickerCategories.map((c) => {
+                    const active = c.id === pickerDraft.categoryId;
+                    return (
+                      <Pressable
+                        key={c.id}
+                        onPress={() => {
+                          updateDraft(pickerDraft.draftId, {
+                            categoryId: c.id,
+                            categoryName: c.name,
+                          });
+                          setCategoryPickerDraftId(null);
+                        }}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 6,
+                          paddingHorizontal: 12,
+                          paddingVertical: 9,
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          backgroundColor: active ? `${c.color}24` : theme.colors.surfaceMuted,
+                          borderColor: active ? c.color : theme.colors.border,
+                        }}
+                      >
+                        <CategoryIcon name={c.icon} size={14} color={c.color} />
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.textPrimary }}>
+                          {c.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </Pressable>
+            </Pressable>
+          </Modal>
         )}
       </SafeAreaView>
     </View>
@@ -1185,7 +1285,7 @@ const styles = StyleSheet.create({
   noteTitleInput: {
     flex: 1,
     minWidth: 0,
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '800',
     paddingVertical: 4,
     paddingRight: 4,
@@ -1199,14 +1299,14 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    minWidth: 88,
-    maxWidth: 112,
+    minWidth: 96,
+    maxWidth: 124,
     flexShrink: 0,
   },
   amountInput: {
     flex: 1,
-    minWidth: 36,
-    fontSize: 15,
+    minWidth: 40,
+    fontSize: 16,
     fontWeight: '800',
     textAlign: 'right',
     padding: 0,
@@ -1221,12 +1321,12 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   datePill: {
-    paddingHorizontal: 9,
+    paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
-    fontSize: 11,
+    fontSize: 16,
     fontWeight: '700',
-    width: 92,
+    width: 132,
     textAlign: 'center',
   },
   stickyFooter: {

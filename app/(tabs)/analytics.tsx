@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { ArrowLeftRight, Lock, RefreshCcw, Trash2 } from 'lucide-react-native';
+import { ArrowLeftRight, Lock, Pencil, RefreshCcw, Trash2 } from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
 import { useAppData } from '../../src/state/AppDataContext';
 import {
@@ -631,8 +631,14 @@ export default function AnalyticsScreen() {
                     const signedMinor = tx.type === 'expense' ? -tx.amountMinor : tx.amountMinor;
 
                     return (
-                      <View
+                      <Pressable
                         key={tx.id}
+                        onPress={() =>
+                          router.push({
+                            pathname: '/transaction-modal',
+                            params: { transactionId: tx.id },
+                          })
+                        }
                         style={[
                           styles.activityRow,
                           {
@@ -679,22 +685,38 @@ export default function AnalyticsScreen() {
                               ? formatMoney(tx.amountMinor, tx.currency)
                               : formatMoney(signedMinor, tx.currency, { showSign: true })}
                           </Text>
-                          <Pressable
-                            hitSlop={8}
-                            onPress={() =>
-                              confirmAction(
-                                'Delete Record',
-                                `Remove "${tx.note || cat?.name || tx.type}" and update your balance?`,
-                                () => {
-                                  void deleteTransaction(tx.id);
-                                }
-                              )
-                            }
-                          >
-                            <Trash2 size={13} color={theme.colors.textMuted} />
-                          </Pressable>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                            <Pressable
+                              hitSlop={8}
+                              accessibilityLabel="Edit record"
+                              onPress={() =>
+                                router.push({
+                                  pathname: '/transaction-modal',
+                                  params: { transactionId: tx.id },
+                                })
+                              }
+                            >
+                              <Pencil size={13} color={theme.colors.textMuted} />
+                            </Pressable>
+                            <Pressable
+                              hitSlop={8}
+                              accessibilityLabel="Delete record"
+                              onPress={(e) => {
+                                e.stopPropagation?.();
+                                confirmAction(
+                                  'Delete Record',
+                                  `Remove "${tx.note || cat?.name || tx.type}" and update your balance?`,
+                                  () => {
+                                    void deleteTransaction(tx.id);
+                                  }
+                                );
+                              }}
+                            >
+                              <Trash2 size={13} color={theme.colors.textMuted} />
+                            </Pressable>
+                          </View>
                         </View>
-                      </View>
+                      </Pressable>
                     );
                   })}
                 </View>

@@ -516,6 +516,75 @@ export async function deleteTransactionAtomic(
   });
 }
 
+export async function updateTransactionAtomic(
+  db: SQLite.SQLiteDatabase,
+  transactionId: string,
+  updates: Partial<
+    Pick<
+      Transaction,
+      | 'type'
+      | 'amountMinor'
+      | 'categoryId'
+      | 'note'
+      | 'tags'
+      | 'dateIso'
+      | 'status'
+      | 'accountId'
+      | 'toAccountId'
+      | 'toAmountMinor'
+      | 'exchangeRate'
+      | 'feeMinor'
+    >
+  >
+): Promise<void> {
+  const row = await db.getFirstAsync<TransactionRow>(
+    `SELECT * FROM transactions WHERE id = ? AND deleted_at IS NULL`,
+    [transactionId]
+  );
+  if (!row) return;
+
+  const oldTx = mapTransaction(row);
+  const nextTx: Transaction = {
+    ...oldTx,
+    ...updates,
+    updatedAt: Date.now(),
+  };
+
+  const check = validateTransaction(nextTx);
+  if (!check.valid) {
+    throw new Error(check.errors.join(' '));
+  }
+
+  await db.withTransactionAsync(async () => {
+    await applyDeltasInTx(db, oldTx, -1);
+    await db.runAsync(
+      `UPDATE transactions
+       SET type = ?, amount_minor = ?, account_id = ?, to_account_id = ?, to_amount_minor = ?,
+           exchange_rate = ?, fee_minor = ?, category_id = ?, note = ?, tags_json = ?,
+           date_iso = ?, status = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        nextTx.type,
+        nextTx.amountMinor,
+        nextTx.accountId,
+        nextTx.toAccountId,
+        nextTx.toAmountMinor,
+        nextTx.exchangeRate,
+        nextTx.feeMinor,
+        nextTx.categoryId,
+        nextTx.note,
+        JSON.stringify(nextTx.tags),
+        nextTx.dateIso,
+        nextTx.status,
+        nextTx.updatedAt,
+        nextTx.id,
+      ]
+    );
+    await applyDeltasInTx(db, nextTx, 1);
+    await enqueueSync(db, 'transaction', nextTx.id, 'upsert', nextTx);
+  });
+}
+
 export async function markPlannedTransactionPostedAtomic(
   db: SQLite.SQLiteDatabase,
   transactionId: string
