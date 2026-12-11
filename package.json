@@ -45,7 +45,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "build:web": "expo export -p web",
+    "build:web": "expo export -p web && node scripts/inject-pwa-head.mjs",
     "api": "node server.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
