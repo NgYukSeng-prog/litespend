@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -103,6 +104,19 @@ export default function AnalyticsScreen() {
 
   const currency = activeLedger?.currency ?? 'USD';
 
+  // Deduplicate identical books (e.g. local `ledger_personal` + synced `ledger_<userId>`, both "Personal")
+  const visibleLedgers = useMemo(() => {
+    const byKey = new Map<string, (typeof ledgers)[number]>();
+    for (const l of ledgers) {
+      const key = `${l.name.trim().toLowerCase()}|${l.currency}`;
+      const existing = byKey.get(key);
+      if (!existing || l.id === activeLedger?.id) {
+        byKey.set(key, l);
+      }
+    }
+    return Array.from(byKey.values());
+  }, [ledgers, activeLedger?.id]);
+
   const categoryMap = useMemo(
     () => new Map(categories.map((c) => [c.id, c])),
     [categories]
@@ -188,7 +202,7 @@ export default function AnalyticsScreen() {
           ]}
         >
           {/* 1. Date Range Preset */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          <View style={styles.pillWrapRow}>
             {RANGE_PRESETS.map((p) => {
               const active = rangePreset === p.id;
               return (
@@ -215,43 +229,54 @@ export default function AnalyticsScreen() {
                 </Pressable>
               );
             })}
-          </ScrollView>
+          </View>
 
           {/* Custom Date Range Inputs */}
           {rangePreset === 'custom' && (
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <TextInput
-                value={customStart}
-                onChangeText={setCustomStart}
-                placeholder="Start YYYY-MM-DD"
-                style={[
-                  styles.dateInput,
-                  {
-                    backgroundColor: theme.colors.surfaceMuted,
-                    color: theme.colors.textPrimary,
-                    borderRadius: theme.radii.input,
-                  },
-                ]}
-              />
-              <TextInput
-                value={customEnd}
-                onChangeText={setCustomEnd}
-                placeholder="End YYYY-MM-DD"
-                style={[
-                  styles.dateInput,
-                  {
-                    backgroundColor: theme.colors.surfaceMuted,
-                    color: theme.colors.textPrimary,
-                    borderRadius: theme.radii.input,
-                  },
-                ]}
-              />
+            <View style={styles.dateRangeRow}>
+              <View style={styles.dateInputWrap}>
+                <TextInput
+                  value={customStart}
+                  onChangeText={setCustomStart}
+                  placeholder="Start YYYY-MM-DD"
+                  placeholderTextColor={theme.colors.textMuted}
+                  maxLength={10}
+                  style={[
+                    styles.dateInput,
+                    {
+                      backgroundColor: theme.colors.surfaceMuted,
+                      borderColor: theme.colors.border,
+                      color: theme.colors.textPrimary,
+                      borderRadius: theme.radii.input,
+                    },
+                  ]}
+                />
+              </View>
+              <Text style={{ fontSize: 14, fontWeight: '700', color: theme.colors.textMuted }}>→</Text>
+              <View style={styles.dateInputWrap}>
+                <TextInput
+                  value={customEnd}
+                  onChangeText={setCustomEnd}
+                  placeholder="End YYYY-MM-DD"
+                  placeholderTextColor={theme.colors.textMuted}
+                  maxLength={10}
+                  style={[
+                    styles.dateInput,
+                    {
+                      backgroundColor: theme.colors.surfaceMuted,
+                      borderColor: theme.colors.border,
+                      color: theme.colors.textPrimary,
+                      borderRadius: theme.radii.input,
+                    },
+                  ]}
+                />
+              </View>
             </View>
           )}
 
           {/* Credit Card Selector when Card Cycle active */}
           {rangePreset === 'credit_card_cycle' && creditCards.length > 0 && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            <View style={styles.pillWrapRow}>
               {creditCards.map((cc) => {
                 const active = activeCreditCard?.id === cc.id;
                 return (
@@ -278,14 +303,14 @@ export default function AnalyticsScreen() {
                   </Pressable>
                 );
               })}
-            </ScrollView>
+            </View>
           )}
 
           {/* Ledger & #Tags */}
-          {(ledgers.length > 1 || allTags.length > 0) && (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-            {ledgers.length > 1 &&
-              ledgers.map((l) => (
+          {(visibleLedgers.length > 1 || allTags.length > 0) && (
+            <View style={styles.pillWrapRow}>
+            {visibleLedgers.length > 1 &&
+              visibleLedgers.map((l) => (
                 <Pressable
                   key={l.id}
                   onPress={() => setActiveLedgerId(l.id)}
@@ -354,7 +379,7 @@ export default function AnalyticsScreen() {
             <Text style={{ fontSize: 11, fontWeight: '600', color: theme.colors.textMuted }}>
               Income
             </Text>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.income }}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={{ fontSize: 15, fontWeight: '800', color: theme.colors.income }}>
               {formatMoney(report.totalIncomeMinor, currency)}
             </Text>
           </View>
@@ -371,7 +396,7 @@ export default function AnalyticsScreen() {
             <Text style={{ fontSize: 11, fontWeight: '600', color: theme.colors.textMuted }}>
               Net Expense
             </Text>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: theme.colors.expense }}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={{ fontSize: 15, fontWeight: '800', color: theme.colors.expense }}>
               {formatMoney(report.netExpenseMinor, currency)}
             </Text>
           </View>
@@ -389,8 +414,10 @@ export default function AnalyticsScreen() {
               Net Flow
             </Text>
             <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
               style={{
-                fontSize: 16,
+                fontSize: 15,
                 fontWeight: '800',
                 color:
                   report.netCashFlowMinor >= 0 ? theme.colors.income : theme.colors.danger,
@@ -736,9 +763,21 @@ const styles = StyleSheet.create({
   card: { borderWidth: 1, padding: 16, gap: 12 },
   chip: { paddingHorizontal: 14, paddingVertical: 7 },
   miniChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1 },
-  dateInput: { flex: 1, paddingHorizontal: 12, paddingVertical: 8, fontSize: 13 },
+  pillWrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  dateRangeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, width: '100%' },
+  dateInputWrap: { flex: 1, minWidth: 0 },
+  dateInput: {
+    width: '100%',
+    maxWidth: '100%',
+    minWidth: 0,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 16,
+    ...(Platform.OS === 'web' ? ({ boxSizing: 'border-box' } as object) : null),
+  },
   kpiRow: { flexDirection: 'row', gap: 8 },
-  kpiCard: { flex: 1, borderWidth: 1, padding: 12, gap: 4 },
+  kpiCard: { flex: 1, minWidth: 0, borderWidth: 1, padding: 12, gap: 4 },
   sectionTitle: { fontSize: 15, fontWeight: '800' },
   topNavRow: {
     flexDirection: 'row',
