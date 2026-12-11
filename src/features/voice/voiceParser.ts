@@ -377,6 +377,7 @@ const ITEM_KEYWORD_LABELS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /\btransport\b/i, label: 'Transport' },
   { pattern: /\bsalary\b/i, label: 'Salary' },
   { pattern: /\brent\b/i, label: 'Rent' },
+  { pattern: /\bsavings?\b/i, label: 'Saving' },
   { pattern: /\bmedicine\b|\bpharmacy\b/i, label: 'Medicine' },
   { pattern: /\bmovie\b|\bcinema\b/i, label: 'Movie' },
   { pattern: /\bbook\b/i, label: 'Book' },
@@ -410,7 +411,7 @@ function cleanMerchantNote(clause: string): string {
     .replace(/\b\d+(?:\.\d{1,2})?\s*(?:dollars?|bucks?|ringgit|rm|sgd|usd|eur|gbp|yen|cents?|and\s+get|in\s+get|ring\s+it|bring\s+it)\b/gi, '')
     .replace(/\b\d+(?:\.\d{1,2})?\b/g, '')
     // Strip standalone currency words/mishearings and filler phrases
-    .replace(/\b(?:and\s+get|in\s+get|ring\s+it|bring\s+it|ringgit|rm|get\s+for\s+my|get\s+for|for\s+my)\b/gi, '')
+    .replace(/\b(?:and\s+get|in\s+get|ring\s+it|bring\s+it|ringgit|rm|get\s+for\s+my|get\s+for|for\s+my|to\s+my|into\s+my)\b/gi, '')
     .replace(/#\w+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -425,10 +426,10 @@ function cleanMerchantNote(clause: string): string {
         ''
       )
       .replace(
-        /^(?:i\s+have\s+purchased|i\s+purchased|have\s+purchased|purchased|i\s+bought|i\s+spent|i\s+paid|i\s+have\s+it|i\s+have|i'm|i\s+am|is\s+on|was\s+on|is\s+for|was\s+for|spent\s+on|paid\s+for|spend\s+on|get\s+for\s+my|get\s+for|for\s+my|in\s+buying|for\s+buying|to\s+buy|on\s+buying|i\s+mean|spent|spend|spending|paid|pay|paying|bought|buy|buying|purchase|drinking|drink|eating|eat|ordered|order|got|get|cost\s+me)\b[,:\s]*/i,
+        /^(?:i\s+want\s+to\s+put|i'd\s+like\s+to\s+put|want\s+to\s+put|i\s+want\s+to\s+save|want\s+to\s+save|i\s+want\s+to|i'd\s+like\s+to|want\s+to|set\s+aside|i\s+have\s+purchased|i\s+purchased|have\s+purchased|purchased|i\s+bought|i\s+spent|i\s+paid|i\s+have\s+it|i\s+have|i'm|i\s+am|is\s+on|was\s+on|is\s+for|was\s+for|spent\s+on|paid\s+for|spend\s+on|get\s+for\s+my|get\s+for|for\s+my|to\s+my|into\s+my|in\s+buying|for\s+buying|to\s+buy|on\s+buying|i\s+mean|spent|spend|spending|paid|pay|paying|bought|buy|buying|purchase|drinking|drink|eating|eat|ordered|order|put|save|add|got|get|cost\s+me)\b[,:\s]*/i,
         ''
       )
-      .replace(/^(?:on|for|at|to|of|in|my|the|a|an|some|it|over)\b[,:\s]*/i, '')
+      .replace(/^(?:on|for|at|to|into|of|in|my|the|a|an|some|it|over)\b[,:\s]*/i, '')
       .replace(/\s*\b(?:on|for|at|in|to|with|and|the|a|an|it|over)\s*$/i, '')
       .replace(/\s+/g, ' ')
       .trim();
@@ -473,7 +474,7 @@ function splitTranscriptIntoClauses(transcript: string): string[] {
 
   const initialClauses = normalized
     .split(
-      /(?:(?<!\d)[.!?]+(?:\s+|$)|;+|\s+(?=(?:first|second|third|fourth|fifth|next|then|also|and\s+then|after\s+that|lastly|finally)\b)|,\s+(?=(?:i\s+)?(?:spent|spend|paid|pay|bought|buy|purchased|got|earned|transferred|received|(?:[$€£¥]|rm|s\$)?\s*\d))|\s+and\s+(?=(?:(?:i\s+)?(?:have\s+)?(?:also\s+)?(?:spent|spend|paid|pay|bought|buy|purchased|got|earned|transferred|received|drinking|eating|ordered)|(?:[$€£¥]|rm|s\$)?\s*\d+(?:\.\d{1,2})?\b)))/i
+      /(?:(?<!\d)[.!?]+(?:\s+|$)|;+|\s+(?=(?:first|second|third|fourth|fifth|next|then|also|and\s+then|after\s+that|lastly|finally)\b)|,\s+(?=(?:i\s+)?(?:want\s+to\s+(?:put|save)|spent|spend|paid|pay|bought|buy|purchased|put|save|set\s+aside|add|got|earned|transferred|received|(?:[$€£¥]|rm|s\$)?\s*\d))|\s+and\s+(?=(?:(?:i\s+)?(?:have\s+)?(?:also\s+)?(?:want\s+to\s+(?:put|save)|spent|spend|paid|pay|bought|buy|purchased|put|save|set\s+aside|add|got|earned|transferred|received|drinking|eating|ordered)|(?:[$€£¥]|rm|s\$)?\s*\d+(?:\.\d{1,2})?\b)))/i
     )
     .map((c) => c.trim())
     .filter((c) => c.length > 1);
@@ -676,8 +677,25 @@ export async function parseVoiceTransactions(
       }
 
       const json = (await res.json()) as Record<string, unknown> & { quota?: VoiceQuotaInfo };
+      const validated = validateVoiceParseResponse(json);
+      if (validated.transactions.length === 0) {
+        const effectiveTranscript = (validated.original_transcript || input.transcript || '').trim();
+        if (effectiveTranscript && /\d/.test(normalizeSpokenNumbers(effectiveTranscript))) {
+          const fallback = parseTranscriptLocally({
+            ...input,
+            transcript: effectiveTranscript,
+          });
+          if (fallback.transactions.length > 0) {
+            return {
+              response: fallback,
+              source: 'local_fallback',
+              quota: json.quota,
+            };
+          }
+        }
+      }
       return {
-        response: validateVoiceParseResponse(json),
+        response: validated,
         source: 'edge_gemini',
         quota: json.quota,
       };

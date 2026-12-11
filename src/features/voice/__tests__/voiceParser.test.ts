@@ -279,4 +279,19 @@ describe('AI Voice-to-Multi-Expense Parser', () => {
     expect(parsed.transactions[0].merchant_or_note).toBe('Saving');
     expect(parsed.transactions[0].amount).toBe(500);
   });
+
+  it('parses intent-phrased savings ("I want to put 500 ringgit to my saving") into Saving expense', () => {
+    const parsed = parseTranscriptLocally({
+      transcript: 'I want to put 500 ringgit to my saving',
+      categories: CATEGORIES,
+      accounts: ACCOUNTS,
+      defaultCurrency: 'MYR',
+      currentDateIso: '2026-12-11',
+    });
+
+    expect(parsed.transactions).toHaveLength(1);
+    expect(parsed.transactions[0].merchant_or_note).toBe('Saving');
+    expect(parsed.transactions[0].amount).toBe(500);
+    expect(parsed.transactions[0].type).toBe('expense');
+  });
 });

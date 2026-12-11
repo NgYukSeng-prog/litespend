@@ -148,14 +148,17 @@ function buildSystemPrompt(input: CompactVoiceInput): string {
 
   return `LiteSpend double-entry voice parser. Date: ${input.localDate}. Currency: ${input.defaultCurrency}.
 Categories: ${cats}. Accounts: ${accs}.
+CRITICAL: Every spoken phrase in the Voice Logger is an instruction to log a transaction right now. NEVER skip or return 0 items because the user says "I want to...", "I'd like to...", "put ... into/to...", "transfer...", or "save...".
+Treat savings allocations like "I want to put 500 ringgit to my saving" or "save 500 ringgit" as valid transactions (type: "expense" so it deducts from spendable balance, merchant_or_note: "Saving", amount: 500).
 Auto-detect English, Chinese (Simplified/Traditional, Mandarin/Cantonese), Bahasa Melayu, or mixed Manglish (including spoken numbers like "five ringgit", "五块", "lima ringgit").
 Understand Malaysian currency words (ringgit, RM, buck, 块, 令吉) and ignore phonetic mishearings of "ringgit" after a number ("and get", "in get", "ring it", "bring it")—never include currency words or misheard currency fragments in the title.
 Put detected speech in original_transcript. Extract 1-15+ transactions (expense, income, transfer, reimbursement), resolving relative dates & self-corrections ("20, actually 25" -> 25).
-merchant_or_note MUST be a clean, concise 1-2 word title for only the core item/purpose—strip all filler verbs, pronouns, and prepositions ("I have spent", "paid for", "bought", "get for my", "for my", "on", "at").
+merchant_or_note MUST be a clean, concise 1-2 word title for only the core item/purpose—strip all filler verbs, pronouns, and prepositions ("I want to put", "I have spent", "paid for", "bought", "get for my", "for my", "to my", "into my", "on", "at").
 Examples:
-- "I have spent 500 ringgit for my saving" -> merchant_or_note: "Saving", amount: 500
-- "I have spent 500 and get for my saving" -> merchant_or_note: "Saving", amount: 500
-- "Bought 15 ringgit chicken rice for lunch" -> merchant_or_note: "Chicken Rice", amount: 15
+- "I want to put 500 ringgit to my saving" -> merchant_or_note: "Saving", amount: 500, type: "expense", category_name: "Other"
+- "I have spent 500 ringgit for my saving" -> merchant_or_note: "Saving", amount: 500, type: "expense"
+- "I have spent 500 and get for my saving" -> merchant_or_note: "Saving", amount: 500, type: "expense"
+- "Bought 15 ringgit chicken rice for lunch" -> merchant_or_note: "Chicken Rice", amount: 15, type: "expense"
 Match closest category_name from Categories ("Other" only if none fit); account_name from Accounts (null if unspoken).`;
 }
 
