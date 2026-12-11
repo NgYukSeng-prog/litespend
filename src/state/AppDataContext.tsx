@@ -82,6 +82,7 @@ import { createId } from '../utils/id';
 
 const STORAGE_KEY_ONBOARDED = '@litespend/onboarded_v1';
 const STORAGE_KEY_ACTIVE_LEDGER = '@litespend/active_ledger_id';
+const STORAGE_KEY_MONTHLY_INCOME = '@litespend/monthly_income_minor_v1';
 
 export interface UndoToastState {
   batchId: string;
@@ -106,6 +107,7 @@ interface AppDataContextValue {
   backendApiUrl: string;
   lastSyncResult: NeonSyncResult | null;
   undoToast: UndoToastState | null;
+  monthlyIncomeMinor: number | null;
   setActiveLedgerId: (ledgerId: string) => void;
   refreshAll: () => Promise<void>;
   loginWithEmail: (params: {
@@ -136,6 +138,7 @@ interface AppDataContextValue {
   refreshEntitlement: () => Promise<void>;
   completeOnboarding: (params: {
     currency: string;
+    monthlyIncomeMinor?: number | null;
     starterAccounts: Array<{
       name: string;
       type: Account['type'];
@@ -181,6 +184,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const [backendApiUrl, setBackendApiUrl] = useState<string>(getGoogleOAuthConfig().apiUrl);
   const [lastSyncResult, setLastSyncResult] = useState<NeonSyncResult | null>(null);
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
+  const [monthlyIncomeMinor, setMonthlyIncomeMinor] = useState<number | null>(null);
   const useWebFallbackRef = useRef<boolean>(Platform.OS === 'web');
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -242,7 +246,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           loadedLedgers = await listLedgers(db);
         }
 
-        const [onboardedVal, savedLedgerId, ent, storedAuth, storedAvatar, loadedApiUrl] =
+        const [onboardedVal, savedLedgerId, ent, storedAuth, storedAvatar, loadedApiUrl, savedIncome] =
           await Promise.all([
             AsyncStorage.getItem(STORAGE_KEY_ONBOARDED),
             AsyncStorage.getItem(STORAGE_KEY_ACTIVE_LEDGER),
@@ -250,6 +254,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
             getStoredAuthSession(),
             getStoredAvatarId(),
             loadCustomApiUrl(),
+            AsyncStorage.getItem(STORAGE_KEY_MONTHLY_INCOME),
           ]);
 
         if (!mounted) return;
@@ -264,6 +269,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         setAuthSession(storedAuth);
         setAvatarId(storedAuth?.user.avatar_id ?? storedAvatar);
         setBackendApiUrl(loadedApiUrl);
+        if (savedIncome) {
+          const parsedIncome = Number(savedIncome);
+          if (Number.isFinite(parsedIncome) && parsedIncome > 0) {
+            setMonthlyIncomeMinor(parsedIncome);
+          }
+        }
         await loadForLedger(resolvedLedgerId);
 
         if (storedAuth?.mode === 'neondb') {
@@ -554,8 +565,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     }
     await clearAuthSession();
     await clearLocalUserData();
+    await AsyncStorage.removeItem(STORAGE_KEY_MONTHLY_INCOME);
     setAuthSession(null);
     setLastSyncResult(null);
+    setMonthlyIncomeMinor(null);
     setHasCompletedOnboarding(false);
     setActiveLedgerIdState('ledger_personal');
     await loadForLedger('ledger_personal');
@@ -589,6 +602,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const completeOnboarding = useCallback(
     async (params: {
       currency: string;
+      monthlyIncomeMinor?: number | null;
       starterAccounts: Array<{
         name: string;
         type: Account['type'];
@@ -601,6 +615,13 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       }>;
     }) => {
       const now = Date.now();
+      if (typeof params.monthlyIncomeMinor === 'number' && params.monthlyIncomeMinor > 0) {
+        await AsyncStorage.setItem(STORAGE_KEY_MONTHLY_INCOME, String(params.monthlyIncomeMinor));
+        setMonthlyIncomeMinor(params.monthlyIncomeMinor);
+      } else {
+        await AsyncStorage.removeItem(STORAGE_KEY_MONTHLY_INCOME);
+        setMonthlyIncomeMinor(null);
+      }
       if (useWebFallbackRef.current) {
         const snap = await readWebSnapshot();
         const existingLedgers = snap.ledgers.filter((l) => l.deletedAt === null);
@@ -627,8 +648,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           await webUpsertAccount({
             id: `acc_primary_${personal.id}`,
             ledgerId: personal.id,
-            name: 'Main Wallet',
-            type: 'cash',
+            name: first?.name?.trim() || 'Main Balance',
+            type: first?.type ?? 'cash',
             currency: params.currency,
             balanceMinor: totalBalanceMinor,
             statementDay: null,
@@ -679,8 +700,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         await upsertAccount(db, {
           id: `acc_primary_${personal.id}`,
           ledgerId: personal.id,
-          name: 'Main Wallet',
-          type: 'cash',
+          name: first?.name?.trim() || 'Main Balance',
+          type: first?.type ?? 'cash',
           currency: params.currency,
           balanceMinor: totalBalanceMinor,
           statementDay: null,
@@ -727,6 +748,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       backendApiUrl,
       lastSyncResult,
       undoToast,
+      monthlyIncomeMinor,
       setActiveLedgerId,
       refreshAll,
       loginWithEmail,
@@ -768,6 +790,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       backendApiUrl,
       lastSyncResult,
       undoToast,
+      monthlyIncomeMinor,
       setActiveLedgerId,
       refreshAll,
       loginWithEmail,

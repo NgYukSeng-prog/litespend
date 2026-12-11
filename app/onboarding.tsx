@@ -10,78 +10,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as Localization from 'expo-localization';
-import { Check, ChevronRight, Moon, Sun } from 'lucide-react-native';
+import { Check, ChevronRight, Moon, Sun, Wallet } from 'lucide-react-native';
 import { useTheme } from '../src/theme/ThemeContext';
 import { useAppData } from '../src/state/AppDataContext';
-import { SUPPORTED_CURRENCIES, toMinorUnits } from '../src/domain/accounting/money';
-import type { AccountType, AvatarId, ThemePreset } from '../src/types/domain';
-import { CategoryIcon } from '../src/components/CategoryIcon';
+import { SUPPORTED_CURRENCIES } from '../src/domain/accounting/money';
+import type { AvatarId, ThemePreset } from '../src/types/domain';
 import { AvatarPicker } from '../src/components/AvatarPicker';
 import { BrandLogo } from '../src/components/BrandLogo';
-
-interface StarterAccountDraft {
-  key: string;
-  name: string;
-  type: AccountType;
-  enabled: boolean;
-  balanceStr: string;
-  statementDay: number | null;
-  dueDay: number | null;
-  creditLimitStr: string;
-  icon: string;
-  color: string;
-}
-
-const DEFAULT_STARTERS: StarterAccountDraft[] = [
-  {
-    key: 'cash',
-    name: 'Cash Wallet',
-    type: 'cash',
-    enabled: true,
-    balanceStr: '150',
-    statementDay: null,
-    dueDay: null,
-    creditLimitStr: '',
-    icon: 'banknote',
-    color: '#10B981',
-  },
-  {
-    key: 'bank',
-    name: 'Main Bank',
-    type: 'bank',
-    enabled: true,
-    balanceStr: '2500',
-    statementDay: null,
-    dueDay: null,
-    creditLimitStr: '',
-    icon: 'landmark',
-    color: '#3B82F6',
-  },
-  {
-    key: 'ewallet',
-    name: 'E-Wallet',
-    type: 'ewallet',
-    enabled: true,
-    balanceStr: '200',
-    statementDay: null,
-    dueDay: null,
-    creditLimitStr: '',
-    icon: 'smartphone',
-    color: '#8B5CF6',
-  },
-  {
-    key: 'credit_card',
-    name: 'Primary Credit Card',
-    type: 'credit_card',
-    enabled: true,
-    balanceStr: '0',
-    statementDay: 15,
-    dueDay: 5,
-    creditLimitStr: '5000',
-    icon: 'credit-card',
-    color: '#E07A5F',
-  },
-];
+import { buildOnboardingPayload } from '../src/features/onboarding/onboardingSetup';
 
 export default function OnboardingScreen() {
   const { theme, preset, mode, setPreset, setMode } = useTheme();
@@ -97,42 +33,23 @@ export default function OnboardingScreen() {
 
   const [step, setStep] = useState<0 | 1 | 2>(0);
   const [currency, setCurrency] = useState<string>(detectedCurrency);
-  const [starters, setStarters] = useState<StarterAccountDraft[]>(DEFAULT_STARTERS);
+  const [startingBalanceStr, setStartingBalanceStr] = useState('');
+  const [monthlyIncomeStr, setMonthlyIncomeStr] = useState('');
   const [saving, setSaving] = useState(false);
 
   const popularCurrencies = ['USD', 'MYR', 'SGD', 'EUR', 'GBP', 'JPY', 'AUD', 'CAD'];
 
-  const handleFinish = async (useDefaults = false) => {
+  const handleFinish = async (skipped = false) => {
     setSaving(true);
     try {
       await updateAvatar(selectedAvatar);
-      const selected = (useDefaults ? DEFAULT_STARTERS : starters).filter((s) => s.enabled);
-      const finalList = selected.length > 0 ? selected : [DEFAULT_STARTERS[0]];
-
-      await completeOnboarding({
+      const payload = buildOnboardingPayload({
         currency,
-        starterAccounts: finalList.map((acc) => {
-          const balMajor = Number(acc.balanceStr) || 0;
-          const signedMinor =
-            acc.type === 'credit_card' && balMajor > 0
-              ? -toMinorUnits(balMajor, currency)
-              : toMinorUnits(balMajor, currency);
-          const limitMajor = Number(acc.creditLimitStr) || 0;
-          return {
-            name: acc.name.trim() || 'Account',
-            type: acc.type,
-            balanceMinor: signedMinor,
-            statementDay: acc.statementDay,
-            dueDay: acc.dueDay,
-            creditLimitMinor:
-              acc.type === 'credit_card' && limitMajor > 0
-                ? toMinorUnits(limitMajor, currency)
-                : null,
-            icon: acc.icon,
-            color: acc.color,
-          };
-        }),
+        startingBalanceStr,
+        monthlyIncomeStr,
+        skipped,
       });
+      await completeOnboarding(payload);
       router.replace('/(tabs)');
     } finally {
       setSaving(false);
@@ -227,111 +144,92 @@ export default function OnboardingScreen() {
         {step === 1 && (
           <View style={styles.stepBox}>
             <Text style={[styles.title, { color: theme.colors.textPrimary }]}>
-              Your wallets
+              Starting Balance & Income
             </Text>
             <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>
-              Pick which wallets you want to track. You can adjust balances anytime.
+              Set your starting point in seconds. Both fields are optional and can be updated anytime.
             </Text>
 
-            <View style={{ gap: 12 }}>
-              {starters.map((item, idx) => (
-                <View
-                  key={item.key}
+            <View
+              style={[
+                styles.accountCard,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.card,
+                  padding: 18,
+                  gap: 18,
+                },
+              ]}
+            >
+              <View style={styles.accountHeader}>
+                <View style={[styles.iconCircle, { backgroundColor: '#7CC4A822' }]}>
+                  <Wallet size={18} color="#7CC4A8" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.accountName, { color: theme.colors.textPrimary }]}>
+                    Main Balance
+                  </Text>
+                  <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
+                    One clean balance—no multi-wallet juggling
+                  </Text>
+                </View>
+              </View>
+
+              <View style={{ gap: 6 }}>
+                <Text style={[styles.fieldLabel, { color: theme.colors.textPrimary }]}>
+                  Starting Balance ({currency})
+                </Text>
+                <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
+                  How much do you have right now?
+                </Text>
+                <TextInput
+                  value={startingBalanceStr}
+                  onChangeText={setStartingBalanceStr}
+                  keyboardType="decimal-pad"
+                  placeholder="2000"
+                  placeholderTextColor={theme.colors.textMuted}
                   style={[
-                    styles.accountCard,
+                    styles.balanceInput,
                     {
-                      backgroundColor: theme.colors.surface,
-                      borderColor: item.enabled ? theme.colors.accent : theme.colors.border,
-                      borderRadius: theme.radii.card,
+                      backgroundColor: theme.colors.surfaceMuted,
+                      color: theme.colors.textPrimary,
+                      borderColor: theme.colors.border,
+                      borderRadius: theme.radii.input,
                     },
                   ]}
-                >
-                  <Pressable
-                    onPress={() =>
-                      setStarters((prev) =>
-                        prev.map((s, i) => (i === idx ? { ...s, enabled: !s.enabled } : s))
-                      )
-                    }
-                    style={styles.accountHeader}
-                  >
-                    <View style={[styles.iconCircle, { backgroundColor: `${item.color}22` }]}>
-                      <CategoryIcon name={item.icon} size={18} color={item.color} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.accountName, { color: theme.colors.textPrimary }]}>
-                        {item.name}
-                      </Text>
-                      <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
-                        {item.type === 'credit_card'
-                          ? `Statement closes day ${item.statementDay} · Due day ${item.dueDay}`
-                          : item.type.replace('_', ' ')}
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.checkbox,
-                        {
-                          backgroundColor: item.enabled ? theme.colors.accent : 'transparent',
-                          borderColor: item.enabled ? theme.colors.accent : theme.colors.border,
-                        },
-                      ]}
-                    >
-                      {item.enabled && <Check size={14} color={theme.colors.accentText} />}
-                    </View>
-                  </Pressable>
+                />
+              </View>
 
-                  {item.enabled && (
-                    <View style={styles.inputRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.inputLabel, { color: theme.colors.textMuted }]}>
-                          {item.type === 'credit_card' ? `Current Owed (${currency})` : `Starting Balance (${currency})`}
-                        </Text>
-                        <TextInput
-                          value={item.balanceStr}
-                          onChangeText={(val) =>
-                            setStarters((prev) =>
-                              prev.map((s, i) => (i === idx ? { ...s, balanceStr: val } : s))
-                            )
-                          }
-                          keyboardType="decimal-pad"
-                          style={[
-                            styles.input,
-                            {
-                              backgroundColor: theme.colors.surfaceMuted,
-                              color: theme.colors.textPrimary,
-                              borderRadius: theme.radii.input,
-                            },
-                          ]}
-                        />
-                      </View>
-                      {item.type === 'credit_card' && (
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.inputLabel, { color: theme.colors.textMuted }]}>
-                            Credit Limit ({currency})
-                          </Text>
-                          <TextInput
-                            value={item.creditLimitStr}
-                            onChangeText={(val) =>
-                              setStarters((prev) =>
-                                prev.map((s, i) => (i === idx ? { ...s, creditLimitStr: val } : s))
-                              )
-                            }
-                            keyboardType="decimal-pad"
-                            style={[
-                              styles.input,
-                              {
-                                backgroundColor: theme.colors.surfaceMuted,
-                                color: theme.colors.textPrimary,
-                                borderRadius: theme.radii.input,
-                              },
-                            ]}
-                          />
-                        </View>
-                      )}
-                    </View>
-                  )}
+              <View style={{ gap: 6 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Text style={[styles.fieldLabel, { color: theme.colors.textPrimary }]}>
+                    Monthly Income ({currency})
+                  </Text>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: theme.colors.textMuted }}>
+                    Optional
+                  </Text>
                 </View>
-              ))}
+                <Text style={{ fontSize: 12, color: theme.colors.textMuted }}>
+                  Monthly income (optional, helps estimate Safe to Spend)
+                </Text>
+                <TextInput
+                  value={monthlyIncomeStr}
+                  onChangeText={setMonthlyIncomeStr}
+                  keyboardType="decimal-pad"
+                  placeholder="Optional"
+                  placeholderTextColor={theme.colors.textMuted}
+                  style={[
+                    styles.balanceInput,
+                    {
+                      backgroundColor: theme.colors.surfaceMuted,
+                      color: theme.colors.textPrimary,
+                      borderColor: theme.colors.border,
+                      borderRadius: theme.radii.input,
+                    },
+                  ]}
+                />
+              </View>
             </View>
           </View>
         )}
@@ -555,9 +453,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  inputRow: { flexDirection: 'row', gap: 10 },
-  inputLabel: { fontSize: 11, fontWeight: '600', marginBottom: 4 },
-  input: { paddingHorizontal: 12, paddingVertical: 8, fontSize: 15, fontWeight: '600' },
+  fieldLabel: { fontSize: 13, fontWeight: '700' },
+  balanceInput: {
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 17,
+    fontWeight: '700',
+  },
   themeCard: { borderWidth: 1.5, padding: 16 },
   themeCardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   swatchRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
