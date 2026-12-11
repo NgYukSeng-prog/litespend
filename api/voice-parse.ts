@@ -18,6 +18,7 @@ import {
 } from './_lib/neon';
 import {
   buildCompactVoiceContext,
+  parseTranscriptFallbackServer,
   parseWithGeminiGuardrail,
 } from './_lib/geminiVoice';
 import {
@@ -210,12 +211,25 @@ export async function POST(req: Request) {
       );
     }
 
+    let finalData = result.data;
+    const effectiveTranscript = (
+      finalData.original_transcript ||
+      compactInput.transcript ||
+      ''
+    ).trim();
+    if (finalData.transactions.length === 0 && effectiveTranscript) {
+      const serverFallback = parseTranscriptFallbackServer(effectiveTranscript, compactInput);
+      if (serverFallback.transactions.length > 0) {
+        finalData = serverFallback;
+      }
+    }
+
     const afterQuota = evaluateVoiceQuota(reservedRows[0], todayUtc, claims.email);
     const planMeta = resolveUserPlanMeta(reservedRows[0], todayUtc, claims.email);
     return new Response(
       JSON.stringify({
-        ...result.data,
-        transcript: result.data.original_transcript,
+        ...finalData,
+        transcript: finalData.original_transcript,
         meta: {
           model: result.modelUsed,
           retried: result.retried,

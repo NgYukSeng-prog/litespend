@@ -217,7 +217,22 @@ async function invokeGeminiPass(params: {
   }
 
   try {
-    const parsed = JSON.parse(rawText) as GeminiVoiceResult;
+    const rawObj = JSON.parse(rawText) as Record<string, unknown>;
+    const rawItems = Array.isArray(rawObj.transactions)
+      ? rawObj.transactions
+      : Array.isArray(rawObj.items)
+      ? rawObj.items
+      : [];
+    const parsed: GeminiVoiceResult = {
+      original_transcript:
+        typeof rawObj.original_transcript === 'string'
+          ? rawObj.original_transcript
+          : typeof rawObj.transcript === 'string'
+          ? rawObj.transcript
+          : '',
+      transactions: rawItems as ParsedVoiceTx[],
+      warnings: Array.isArray(rawObj.warnings) ? rawObj.warnings.map(String) : [],
+    };
     return { ok: true, status: 200, data: parsed };
   } catch {
     return { ok: false, status: 502, errorText: 'Invalid JSON returned by Gemini.' };
@@ -299,5 +314,74 @@ export async function parseWithGeminiGuardrail(params: {
     data: firstPass.data,
     retried: true,
     modelUsed: model,
+  };
+}
+
+/**
+ * Lightweight, dependency-free server fallback when Gemini returns 0 items for a
+ * non-empty transcript that clearly contains monetary amounts.
+ */
+export function parseTranscriptFallbackServer(
+  transcript: string,
+  input: CompactVoiceInput
+): GeminiVoiceResult {
+  const clean = transcript.trim();
+  if (!clean) {
+    return { original_transcript: '', transactions: [], warnings: [] };
+  }
+  const clauses = clean
+    .split(/\s*(?:,|;|[.!?]+|\band\s+(?=(?:i\s+)?(?:want\s+to|spent|bought|paid|put|save|RM|\$|\d)))\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const transactions: ParsedVoiceTx[] = [];
+  for (const clause of clauses) {
+    const numMatch = clause.match(/(?:rm|\$|sgd|usd)?\s*(\d+(?:\.\d{1,2})?)/i);
+    if (!numMatch) continue;
+    const amount = Number(numMatch[1]);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+
+    let title = clause
+      .replace(/(?:rm|\$|sgd|usd)?\s*\d+(?:\.\d{1,2})?\s*(?:ringgit|rm|dollars?|bucks?|and\s+get|in\s+get)?/gi, '')
+      .replace(/\b(?:i\s+want\s+to\s+put|want\s+to\s+put|i\s+have\s+spent|i\s+spent|i\s+bought|i\s+paid|put|spent|bought|paid|for\s+my|to\s+my|into\s+my|for|to|my|on|at)\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!title) title = 'Expense';
+    title = title
+      .split(' ')
+      .slice(0, 3)
+      .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
+      .join(' ');
+
+    const lower = clause.toLowerCase();
+    const matchedCat =
+      input.categoryNames.find((c) => lower.includes(c.toLowerCase())) ??
+      (/\b(coffee|latte|tea|kopi|teh|drink)\b/.test(lower)
+        ? input.categoryNames.find((c) => /coffee|drink/i.test(c))
+        : /\b(bread|grocer|vegetable|milk|egg|yogurt)\b/.test(lower)
+        ? input.categoryNames.find((c) => /grocer/i.test(c))
+        : /\b(lunch|dinner|breakfast|chicken\s*rice|food|meal)\b/.test(lower)
+        ? input.categoryNames.find((c) => /dining/i.test(c))
+        : undefined) ??
+      'Other';
+
+    transactions.push({
+      type: 'expense',
+      amount,
+      currency: input.defaultCurrency,
+      merchant_or_note: title,
+      category_name: matchedCat,
+      account_name: null,
+      to_account_name: null,
+      date_iso: input.localDate,
+      tags: [],
+      confidence: 'medium',
+    });
+  }
+
+  return {
+    original_transcript: clean,
+    transactions,
+    warnings: [],
   };
 }

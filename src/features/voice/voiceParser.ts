@@ -752,8 +752,13 @@ export function buildDraftItemsFromVoiceResponse(
   categories: Category[],
   defaultCurrency: string
 ): DraftTransactionItem[] {
-  const primaryAccount = accounts.find((a) => a.isPrimary) ?? accounts[0];
-  if (!primaryAccount) return [];
+  const primaryAccount: Pick<Account, 'id' | 'name' | 'currency'> =
+    accounts.find((a) => a.isPrimary) ??
+    accounts[0] ?? {
+      id: '',
+      name: 'Main Balance',
+      currency: defaultCurrency,
+    };
 
   return response.transactions.map((item) => {
     const matchedCategory =

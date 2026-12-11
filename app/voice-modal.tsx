@@ -32,6 +32,7 @@ import type { TransactionType } from '../src/types/domain';
 import {
   buildDraftItemsFromVoiceResponse,
   draftsToCommitTransactions,
+  parseTranscriptLocally,
   parseVoiceTransactions,
   VoiceApiError,
   type DraftTransactionItem,
@@ -454,31 +455,52 @@ export default function VoiceModal() {
 
       const { response, source } = await Promise.race([parsePromise, abortPromise]);
 
-      if (!entitlement.isPro && source === 'edge_gemini' && response.transactions.length > 0) {
+      let finalResponse = response;
+      const resolvedTranscript = (finalResponse.original_transcript || spokenText).trim();
+      if (finalResponse.transactions.length === 0 && resolvedTranscript) {
+        const localFallback = parseTranscriptLocally({
+          transcript: resolvedTranscript,
+          categories,
+          accounts,
+          defaultCurrency: currency,
+          currentDateIso: getTodayIso(),
+        });
+        if (localFallback.transactions.length > 0) {
+          finalResponse = localFallback;
+        }
+      }
+
+      if (!entitlement.isPro && source === 'edge_gemini' && finalResponse.transactions.length > 0) {
         await recordVoiceTrialUse();
       }
 
-      if (response.transactions.length === 0) {
+      if (finalResponse.transactions.length === 0) {
         setStage('recording');
         setStatusError(
-          response.warnings[0] ||
+          finalResponse.warnings[0] ||
             'Could not detect any expense amounts. Try saying something like "Spent 12 on coffee and 25 on lunch".'
         );
         return;
       }
 
-      const resolvedTranscript = response.original_transcript || spokenText;
       if (resolvedTranscript) {
         setTranscriptInput(resolvedTranscript);
       }
       setOriginalTranscript(resolvedTranscript);
-      setWarnings(response.warnings);
+      setWarnings(finalResponse.warnings);
       const nextDrafts = buildDraftItemsFromVoiceResponse(
-        response,
+        finalResponse,
         accounts,
         categories,
         currency
       );
+      if (nextDrafts.length === 0) {
+        setStage('recording');
+        setStatusError(
+          'Could not map parsed items to draft cards. Please try again.'
+        );
+        return;
+      }
       setDrafts(nextDrafts);
       setStage('confirm');
     } catch (err) {

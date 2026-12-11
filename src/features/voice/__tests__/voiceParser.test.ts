@@ -294,4 +294,27 @@ describe('AI Voice-to-Multi-Expense Parser', () => {
     expect(parsed.transactions[0].amount).toBe(500);
     expect(parsed.transactions[0].type).toBe('expense');
   });
+
+  it('extracts 2 items for "I bought coffee for 6.50 ringgit and bread for 2 ringgit" and builds drafts even when accounts is empty', () => {
+    const parsed = parseTranscriptLocally({
+      transcript: 'I bought coffee for 6.50 ringgit and bread for 2 ringgit',
+      categories: CATEGORIES,
+      accounts: [],
+      defaultCurrency: 'MYR',
+      currentDateIso: '2026-12-11',
+    });
+
+    expect(parsed.transactions).toHaveLength(2);
+    expect(parsed.transactions[0].merchant_or_note).toBe('Coffee');
+    expect(parsed.transactions[0].amount).toBe(6.5);
+    expect(parsed.transactions[1].merchant_or_note).toBe('Bread');
+    expect(parsed.transactions[1].amount).toBe(2);
+
+    const drafts = buildDraftItemsFromVoiceResponse(parsed, [], CATEGORIES, 'MYR');
+    expect(drafts).toHaveLength(2);
+    expect(drafts[0].merchantOrNote).toBe('Coffee');
+    expect(drafts[0].amount).toBe(6.5);
+    expect(drafts[1].merchantOrNote).toBe('Bread');
+    expect(drafts[1].amount).toBe(2);
+  });
 });
