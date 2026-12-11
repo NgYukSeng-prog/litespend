@@ -73,6 +73,7 @@ import {
   type AuthSession,
 } from '../services/googleAuth';
 import {
+  bumpLocalMutationEpoch,
   clearLocalUserData,
   pullAndHydrateFromNeonDb,
   syncWithNeonDb,
@@ -187,27 +188,68 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const [monthlyIncomeMinor, setMonthlyIncomeMinor] = useState<number | null>(null);
   const useWebFallbackRef = useRef<boolean>(Platform.OS === 'web');
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeLedgerIdRef = useRef<string>(activeLedgerId);
+  const loadSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    activeLedgerIdRef.current = activeLedgerId;
+  }, [activeLedgerId]);
 
   const loadForLedger = useCallback(async (ledgerId: string) => {
+    const seq = ++loadSeqRef.current;
+
     if (useWebFallbackRef.current) {
       const snap = await readWebSnapshot();
-      setLedgers(snap.ledgers.filter((l) => l.deletedAt === null));
-      setAccounts(snap.accounts.filter((a) => a.deletedAt === null && a.ledgerId === ledgerId));
+      if (seq !== loadSeqRef.current) return;
+
+      const activeLedgers = snap.ledgers.filter((l) => l.deletedAt === null);
+      const targetLedgerId =
+        activeLedgers.length > 0 && !activeLedgers.some((l) => l.id === ledgerId)
+          ? activeLedgers[0].id
+          : ledgerId;
+
+      if (targetLedgerId !== ledgerId) {
+        activeLedgerIdRef.current = targetLedgerId;
+        setActiveLedgerIdState(targetLedgerId);
+        void AsyncStorage.setItem(STORAGE_KEY_ACTIVE_LEDGER, targetLedgerId);
+      }
+
+      setLedgers(activeLedgers);
+      setAccounts(
+        snap.accounts.filter((a) => a.deletedAt === null && a.ledgerId === targetLedgerId)
+      );
       setCategories(snap.categories.filter((c) => c.deletedAt === null));
       setTransactions(
-        snap.transactions.filter((t) => t.deletedAt === null && t.ledgerId === ledgerId)
+        snap.transactions.filter((t) => t.deletedAt === null && t.ledgerId === targetLedgerId)
       );
-      setBudgets(snap.budgets.filter((b) => b.deletedAt === null && b.ledgerId === ledgerId));
+      setBudgets(
+        snap.budgets.filter((b) => b.deletedAt === null && b.ledgerId === targetLedgerId)
+      );
       setRecurringTemplates(
-        snap.recurringTemplates.filter((r) => r.deletedAt === null && r.ledgerId === ledgerId)
+        snap.recurringTemplates.filter(
+          (r) => r.deletedAt === null && r.ledgerId === targetLedgerId
+        )
       );
       setExchangeRates(snap.exchangeRates);
       return;
     }
 
     const db = await getDatabase();
+    const loadedLedgers = await listLedgers(db);
+    if (seq !== loadSeqRef.current) return;
+
+    const targetLedgerId =
+      loadedLedgers.length > 0 && !loadedLedgers.some((l) => l.id === ledgerId)
+        ? loadedLedgers[0].id
+        : ledgerId;
+
+    if (targetLedgerId !== ledgerId) {
+      activeLedgerIdRef.current = targetLedgerId;
+      setActiveLedgerIdState(targetLedgerId);
+      void AsyncStorage.setItem(STORAGE_KEY_ACTIVE_LEDGER, targetLedgerId);
+    }
+
     const [
-      loadedLedgers,
       loadedAccounts,
       loadedCategories,
       loadedTransactions,
@@ -215,14 +257,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       loadedRecurring,
       loadedRates,
     ] = await Promise.all([
-      listLedgers(db),
-      listAccounts(db, ledgerId),
+      listAccounts(db, targetLedgerId),
       listCategories(db),
-      listTransactions(db, ledgerId),
-      listBudgets(db, ledgerId),
-      listRecurringTemplates(db, ledgerId),
+      listTransactions(db, targetLedgerId),
+      listBudgets(db, targetLedgerId),
+      listRecurringTemplates(db, targetLedgerId),
       listExchangeRates(db),
     ]);
+    if (seq !== loadSeqRef.current) return;
 
     setLedgers(loadedLedgers);
     setAccounts(loadedAccounts);
@@ -289,9 +331,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           const pullRes = await pullAndHydrateFromNeonDb({ pushLocalIfCloudEmpty: true });
           if (mounted) {
             setLastSyncResult(pullRes);
-            if (pullRes.hydratedFromCloud) {
-              setHasCompletedOnboarding(true);
+            if (pullRes.hydratedFromCloud || pullRes.activeLedgerId) {
+              if (pullRes.hydratedFromCloud) {
+                setHasCompletedOnboarding(true);
+              }
               const targetLedgerId = pullRes.activeLedgerId ?? resolvedLedgerId;
+              activeLedgerIdRef.current = targetLedgerId;
               setActiveLedgerIdState(targetLedgerId);
               await loadForLedger(targetLedgerId);
             }
@@ -309,6 +354,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const setActiveLedgerId = useCallback(
     (ledgerId: string) => {
+      activeLedgerIdRef.current = ledgerId;
       setActiveLedgerIdState(ledgerId);
       void AsyncStorage.setItem(STORAGE_KEY_ACTIVE_LEDGER, ledgerId);
       void loadForLedger(ledgerId);
@@ -317,8 +363,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshAll = useCallback(async () => {
-    await loadForLedger(activeLedgerId);
-  }, [activeLedgerId, loadForLedger]);
+    await loadForLedger(activeLedgerIdRef.current);
+  }, [loadForLedger]);
 
   const triggerAutoSync = useCallback(() => {
     if (syncTimerRef.current) {
@@ -326,46 +372,130 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     }
     syncTimerRef.current = setTimeout(() => {
       void syncWithNeonDb()
-        .then((res) => setLastSyncResult(res))
+        .then(async (res) => {
+          setLastSyncResult(res);
+          if (res.activeLedgerId && res.activeLedgerId !== activeLedgerIdRef.current) {
+            activeLedgerIdRef.current = res.activeLedgerId;
+            setActiveLedgerIdState(res.activeLedgerId);
+            await loadForLedger(res.activeLedgerId);
+          }
+        })
         .catch(() => {});
     }, 400);
-  }, []);
+  }, [loadForLedger]);
+
+  const ensureNativeLedgerAccount = useCallback(
+    async (
+      db: Awaited<ReturnType<typeof getDatabase>>,
+      ledgerId: string,
+      currency: string,
+      preferredAccountId?: string
+    ): Promise<string> => {
+      const existingLedgers = await listLedgers(db);
+      if (!existingLedgers.some((l) => l.id === ledgerId)) {
+        const now = Date.now();
+        await upsertLedger(db, {
+          id: ledgerId,
+          name: 'Personal',
+          currency,
+          icon: 'book-open',
+          isDefault: existingLedgers.length === 0,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        });
+      }
+      const existingAccs = await listAccounts(db, ledgerId);
+      if (preferredAccountId && existingAccs.some((a) => a.id === preferredAccountId)) {
+        return preferredAccountId;
+      }
+      if (existingAccs.length > 0) {
+        return (existingAccs.find((a) => a.isPrimary) ?? existingAccs[0]).id;
+      }
+      const now = Date.now();
+      const created: Account = {
+        id: `acc_primary_${ledgerId}`,
+        ledgerId,
+        name: 'Main Balance',
+        type: 'cash',
+        currency,
+        balanceMinor: 0,
+        statementDay: null,
+        dueDay: null,
+        creditLimitMinor: null,
+        isPrimary: true,
+        icon: 'wallet',
+        color: '#7CC4A8',
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      };
+      await upsertAccount(db, created);
+      return created.id;
+    },
+    []
+  );
 
   const addTransaction = useCallback(
     async (tx: Transaction) => {
+      bumpLocalMutationEpoch();
+      const resolvedLedgerId = tx.ledgerId || activeLedgerIdRef.current;
+      const preparedTx: Transaction = { ...tx, ledgerId: resolvedLedgerId };
       if (useWebFallbackRef.current) {
-        await webCreateTransactions([tx]);
+        await webCreateTransactions([preparedTx]);
       } else {
         const db = await getDatabase();
-        await createTransactionAtomic(db, tx);
+        const resolvedAccountId = await ensureNativeLedgerAccount(
+          db,
+          resolvedLedgerId,
+          preparedTx.currency,
+          preparedTx.accountId
+        );
+        await createTransactionAtomic(db, { ...preparedTx, accountId: resolvedAccountId });
       }
-      await loadForLedger(activeLedgerId);
+      await loadForLedger(activeLedgerIdRef.current);
       triggerAutoSync();
     },
-    [activeLedgerId, loadForLedger, triggerAutoSync]
+    [ensureNativeLedgerAccount, loadForLedger, triggerAutoSync]
   );
 
   const commitBatch = useCallback(
     async (batch: Transaction[], summaryText: string) => {
       if (batch.length === 0) return;
+      bumpLocalMutationEpoch();
       const batchId = batch[0].batchId ?? createId('batch');
-      const normalized = batch.map((tx) => ({ ...tx, batchId }));
+      const normalized = batch.map((tx) => ({
+        ...tx,
+        ledgerId: tx.ledgerId || activeLedgerIdRef.current,
+        batchId,
+      }));
       if (useWebFallbackRef.current) {
         await webCreateTransactions(normalized);
       } else {
         const db = await getDatabase();
-        await commitTransactionBatchAtomic(db, normalized);
+        const withAccounts: Transaction[] = [];
+        for (const tx of normalized) {
+          const resolvedAccountId = await ensureNativeLedgerAccount(
+            db,
+            tx.ledgerId,
+            tx.currency,
+            tx.accountId
+          );
+          withAccounts.push({ ...tx, accountId: resolvedAccountId });
+        }
+        await commitTransactionBatchAtomic(db, withAccounts);
       }
-      await loadForLedger(activeLedgerId);
+      await loadForLedger(activeLedgerIdRef.current);
       triggerAutoSync();
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setUndoToast({ batchId, count: normalized.length, summaryText });
     },
-    [activeLedgerId, loadForLedger, triggerAutoSync]
+    [ensureNativeLedgerAccount, loadForLedger, triggerAutoSync]
   );
 
   const undoLastBatch = useCallback(async () => {
     if (!undoToast) return;
+    bumpLocalMutationEpoch();
     if (useWebFallbackRef.current) {
       await webUndoBatch(undoToast.batchId);
     } else {
@@ -373,96 +503,102 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       await undoBatchAtomic(db, undoToast.batchId);
     }
     setUndoToast(null);
-    await loadForLedger(activeLedgerId);
+    await loadForLedger(activeLedgerIdRef.current);
     triggerAutoSync();
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-  }, [undoToast, activeLedgerId, loadForLedger, triggerAutoSync]);
+  }, [undoToast, loadForLedger, triggerAutoSync]);
 
   const dismissUndoToast = useCallback(() => setUndoToast(null), []);
 
   const deleteTransaction = useCallback(
     async (id: string) => {
+      bumpLocalMutationEpoch();
       if (useWebFallbackRef.current) {
         await webDeleteTransaction(id);
       } else {
         const db = await getDatabase();
         await deleteTransactionAtomic(db, id);
       }
-      await loadForLedger(activeLedgerId);
+      await loadForLedger(activeLedgerIdRef.current);
       triggerAutoSync();
     },
-    [activeLedgerId, loadForLedger, triggerAutoSync]
+    [loadForLedger, triggerAutoSync]
   );
 
   const markPlannedPosted = useCallback(
     async (id: string) => {
+      bumpLocalMutationEpoch();
       if (useWebFallbackRef.current) {
         await webMarkPlannedPosted(id);
       } else {
         const db = await getDatabase();
         await markPlannedTransactionPostedAtomic(db, id);
       }
-      await loadForLedger(activeLedgerId);
+      await loadForLedger(activeLedgerIdRef.current);
       triggerAutoSync();
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     },
-    [activeLedgerId, loadForLedger, triggerAutoSync]
+    [loadForLedger, triggerAutoSync]
   );
 
   const saveAccount = useCallback(
     async (account: Account) => {
+      bumpLocalMutationEpoch();
       if (useWebFallbackRef.current) {
         await webUpsertAccount(account);
       } else {
         const db = await getDatabase();
         await upsertAccount(db, account);
       }
-      await loadForLedger(activeLedgerId);
+      await loadForLedger(activeLedgerIdRef.current);
       triggerAutoSync();
     },
-    [activeLedgerId, loadForLedger, triggerAutoSync]
+    [loadForLedger, triggerAutoSync]
   );
 
   const saveLedger = useCallback(
     async (ledger: Ledger) => {
+      bumpLocalMutationEpoch();
       if (useWebFallbackRef.current) {
         await webUpsertLedger(ledger);
       } else {
         const db = await getDatabase();
         await upsertLedger(db, ledger);
       }
-      await loadForLedger(activeLedgerId);
+      await loadForLedger(activeLedgerIdRef.current);
       triggerAutoSync();
     },
-    [activeLedgerId, loadForLedger, triggerAutoSync]
+    [loadForLedger, triggerAutoSync]
   );
 
   const saveBudget = useCallback(
     async (budget: Budget) => {
+      bumpLocalMutationEpoch();
       if (useWebFallbackRef.current) {
         await webUpsertBudget(budget);
       } else {
         const db = await getDatabase();
         await upsertBudget(db, budget);
       }
-      await loadForLedger(activeLedgerId);
+      await loadForLedger(activeLedgerIdRef.current);
       triggerAutoSync();
     },
-    [activeLedgerId, loadForLedger, triggerAutoSync]
+    [loadForLedger, triggerAutoSync]
   );
 
   const saveRecurringTemplate = useCallback(
     async (tpl: RecurringTemplate) => {
+      bumpLocalMutationEpoch();
       if (useWebFallbackRef.current) {
         await webUpsertRecurring(tpl);
       } else {
         const db = await getDatabase();
         await upsertRecurringTemplate(db, tpl);
       }
-      await loadForLedger(activeLedgerId);
+      await loadForLedger(activeLedgerIdRef.current);
       triggerAutoSync();
     },
-    [activeLedgerId, loadForLedger, triggerAutoSync]
+    [loadForLedger, triggerAutoSync]
   );
 
   const saveExchangeRate = useCallback(
@@ -513,13 +649,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         if (pullRes.hydratedFromCloud) {
           setHasCompletedOnboarding(true);
         }
-        const targetLedger = pullRes.activeLedgerId ?? activeLedgerId;
+        const targetLedger = pullRes.activeLedgerId ?? activeLedgerIdRef.current;
+        activeLedgerIdRef.current = targetLedger;
         setActiveLedgerIdState(targetLedger);
         await loadForLedger(targetLedger);
       }
       return session;
     },
-    [refreshEntitlement, activeLedgerId, loadForLedger]
+    [refreshEntitlement, loadForLedger]
   );
 
   const updateAvatar = useCallback(async (nextAvatar: AvatarId, name?: string) => {
@@ -550,19 +687,21 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         if (pullRes.hydratedFromCloud) {
           setHasCompletedOnboarding(true);
         }
-        const targetLedger = pullRes.activeLedgerId ?? activeLedgerId;
+        const targetLedger = pullRes.activeLedgerId ?? activeLedgerIdRef.current;
+        activeLedgerIdRef.current = targetLedger;
         setActiveLedgerIdState(targetLedger);
         await loadForLedger(targetLedger);
       }
       return session;
     },
-    [refreshEntitlement, activeLedgerId, loadForLedger]
+    [refreshEntitlement, loadForLedger]
   );
 
   const signOutGoogle = useCallback(async () => {
     if (syncTimerRef.current) {
       clearTimeout(syncTimerRef.current);
     }
+    bumpLocalMutationEpoch();
     await clearAuthSession();
     await clearLocalUserData();
     await AsyncStorage.removeItem(STORAGE_KEY_MONTHLY_INCOME);
@@ -570,6 +709,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     setLastSyncResult(null);
     setMonthlyIncomeMinor(null);
     setHasCompletedOnboarding(false);
+    activeLedgerIdRef.current = 'ledger_personal';
     setActiveLedgerIdState('ledger_personal');
     await loadForLedger('ledger_personal');
     await refreshEntitlement();
@@ -581,9 +721,15 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       setLastSyncResult(pushRes);
       return pushRes;
     }
+    if (pushRes.activeLedgerId && pushRes.activeLedgerId !== activeLedgerIdRef.current) {
+      activeLedgerIdRef.current = pushRes.activeLedgerId;
+      setActiveLedgerIdState(pushRes.activeLedgerId);
+      await loadForLedger(pushRes.activeLedgerId);
+    }
     const pullRes = await pullAndHydrateFromNeonDb();
-    const targetLedger = pullRes.activeLedgerId ?? activeLedgerId;
+    const targetLedger = pullRes.activeLedgerId ?? pushRes.activeLedgerId ?? activeLedgerIdRef.current;
     if (pullRes.hydratedFromCloud) {
+      activeLedgerIdRef.current = targetLedger;
       setActiveLedgerIdState(targetLedger);
       await loadForLedger(targetLedger);
     }
@@ -597,7 +743,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     };
     setLastSyncResult(finalRes);
     return finalRes;
-  }, [activeLedgerId, loadForLedger]);
+  }, [loadForLedger]);
 
   const completeOnboarding = useCallback(
     async (params: {
@@ -615,6 +761,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       }>;
     }) => {
       const now = Date.now();
+      bumpLocalMutationEpoch();
       if (typeof params.monthlyIncomeMinor === 'number' && params.monthlyIncomeMinor > 0) {
         await AsyncStorage.setItem(STORAGE_KEY_MONTHLY_INCOME, String(params.monthlyIncomeMinor));
         setMonthlyIncomeMinor(params.monthlyIncomeMinor);
@@ -665,6 +812,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         }
         await AsyncStorage.setItem(STORAGE_KEY_ONBOARDED, 'true');
         await AsyncStorage.setItem(STORAGE_KEY_ACTIVE_LEDGER, personal.id);
+        activeLedgerIdRef.current = personal.id;
         setActiveLedgerIdState(personal.id);
         setHasCompletedOnboarding(true);
         await loadForLedger(personal.id);
@@ -718,6 +866,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
       await AsyncStorage.setItem(STORAGE_KEY_ONBOARDED, 'true');
       await AsyncStorage.setItem(STORAGE_KEY_ACTIVE_LEDGER, personal.id);
+      activeLedgerIdRef.current = personal.id;
       setActiveLedgerIdState(personal.id);
       setHasCompletedOnboarding(true);
       await loadForLedger(personal.id);

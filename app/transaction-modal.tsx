@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { notify } from '../src/utils/notify';
 import {
   Keyboard,
@@ -57,6 +57,12 @@ export default function TransactionModal() {
 
   const [accountId, setAccountId] = useState<string>(accounts[0]?.id ?? '');
   const [toAccountId, setToAccountId] = useState<string>(accounts[1]?.id ?? '');
+
+  useEffect(() => {
+    if (accounts.length > 0 && (!accountId || !accounts.some((a) => a.id === accountId))) {
+      setAccountId(accounts[0].id);
+    }
+  }, [accounts, accountId]);
   const [feeStr, setFeeStr] = useState('0');
   const [exchangeRateStr, setExchangeRateStr] = useState('1');
   const [categoryId, setCategoryId] = useState<string>(
@@ -128,15 +134,13 @@ export default function TransactionModal() {
       openCalculatorKeyboard();
       return;
     }
-    if (!sourceAccount) {
-      notify('No Account', 'Please create a wallet/account first.');
-      return;
-    }
-    if (type === 'transfer' && (!destAccount || destAccount.id === sourceAccount.id)) {
+    if (type === 'transfer' && (!sourceAccount || !destAccount || destAccount.id === sourceAccount.id)) {
       notify('Select Destination Wallet', 'Choose two different wallets for a transfer.');
       return;
     }
 
+    const effectiveLedgerId = activeLedger?.id ?? 'ledger_personal';
+    const effectiveAccountId = sourceAccount?.id ?? '';
     const amountMinor = toMinorUnits(evaluated, currency);
     const feeMinor = type === 'transfer' ? toMinorUnits(Number(feeStr) || 0, currency) : 0;
     const fxRate = isCrossCurrency ? Number(exchangeRateStr) || 1 : 1;
@@ -149,11 +153,11 @@ export default function TransactionModal() {
     try {
       await addTransaction({
         id: createId('tx'),
-        ledgerId: activeLedger?.id ?? 'ledger_personal',
+        ledgerId: effectiveLedgerId,
         type,
         amountMinor,
         currency,
-        accountId: sourceAccount.id,
+        accountId: effectiveAccountId,
         toAccountId: type === 'transfer' ? destAccount?.id ?? null : null,
         toAmountMinor,
         exchangeRate: fxRate,

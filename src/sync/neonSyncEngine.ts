@@ -19,7 +19,12 @@ import {
   upsertLedger,
   upsertRecurringTemplate,
 } from '../db/nativeDb';
-import { readWebSnapshot, replaceWebSnapshot, resetWebSnapshot } from '../db/webStore';
+import {
+  readWebSnapshot,
+  replaceWebSnapshot,
+  resetWebSnapshot,
+  webReadAndNormalizeSnapshot,
+} from '../db/webStore';
 import { getGoogleOAuthConfig, getStoredAuthSession, loadCustomApiUrl } from '../services/googleAuth';
 import type {
   Account,
@@ -33,12 +38,25 @@ const SYNC_CURSOR_KEY = '@litespend/neon_last_sync_at';
 const STORAGE_KEY_ACTIVE_LEDGER = '@litespend/active_ledger_id';
 const STORAGE_KEY_ONBOARDED = '@litespend/onboarded_v1';
 
+let localMutationEpoch = 0;
+let syncPushChain: Promise<NeonSyncResult> | null = null;
+
+export function bumpLocalMutationEpoch(): number {
+  localMutationEpoch += 1;
+  return localMutationEpoch;
+}
+
+export function getLocalMutationEpoch(): number {
+  return localMutationEpoch;
+}
+
 export interface NeonSyncResult {
   status: 'synced' | 'unauthenticated' | 'unconfigured' | 'error';
   pushedCount: number;
   cloudCount?: number;
   activeLedgerId?: string;
   hydratedFromCloud?: boolean;
+  skippedStalePull?: boolean;
   message: string;
   syncedAt?: number;
 }
@@ -250,7 +268,24 @@ export async function clearLocalUserData(): Promise<void> {
   `);
 }
 
-export async function syncWithNeonDb(): Promise<NeonSyncResult> {
+export function syncWithNeonDb(): Promise<NeonSyncResult> {
+  const previous = syncPushChain ?? Promise.resolve({
+    status: 'synced',
+    pushedCount: 0,
+    message: '',
+  } as NeonSyncResult);
+
+  const next = previous.then(executeSyncWithNeonDb, executeSyncWithNeonDb);
+  syncPushChain = next;
+  void next.finally(() => {
+    if (syncPushChain === next) {
+      syncPushChain = null;
+    }
+  });
+  return next;
+}
+
+async function executeSyncWithNeonDb(): Promise<NeonSyncResult> {
   await loadCustomApiUrl();
   const { apiUrl } = getGoogleOAuthConfig();
   if (!apiUrl) {
@@ -272,23 +307,39 @@ export async function syncWithNeonDb(): Promise<NeonSyncResult> {
   }
 
   try {
-    let rawSnap: {
+    let payload: {
       ledgers: Ledger[];
       accounts: Account[];
       transactions: Transaction[];
       budgets: Budget[];
       recurringTemplates: RecurringTemplate[];
     };
+    let remappedLedgerId: string | undefined;
+    const pushStartEpoch = localMutationEpoch;
 
     if (Platform.OS === 'web') {
-      const snap = await readWebSnapshot();
-      rawSnap = {
-        ledgers: snap.ledgers,
-        accounts: snap.accounts,
-        transactions: snap.transactions,
-        budgets: snap.budgets,
-        recurringTemplates: snap.recurringTemplates,
-      };
+      payload = await webReadAndNormalizeSnapshot((snap) => {
+        const hadGeneric = snap.ledgers.some((l) => l.id === 'ledger_personal');
+        if (hadGeneric) {
+          remappedLedgerId = `ledger_${session.user.id}`;
+        }
+        const normalized = deduplicateClientAccounts(
+          remapGenericDefaultLedger(
+            {
+              ledgers: snap.ledgers,
+              accounts: snap.accounts,
+              transactions: snap.transactions,
+              budgets: snap.budgets,
+              recurringTemplates: snap.recurringTemplates,
+            },
+            session.user.id
+          )
+        );
+        return {
+          next: normalized,
+          changed: hadGeneric || normalized.accounts.length !== snap.accounts.length,
+        };
+      });
     } else {
       const db = await getDatabase();
       const ledgers = await listLedgers(db);
@@ -299,14 +350,16 @@ export async function syncWithNeonDb(): Promise<NeonSyncResult> {
         await Promise.all(ledgers.map((l) => listRecurringTemplates(db, l.id)))
       ).flat();
 
-      rawSnap = { ledgers, accounts, transactions, budgets, recurringTemplates };
+      const rawSnap = { ledgers, accounts, transactions, budgets, recurringTemplates };
+      const hadGeneric = rawSnap.ledgers.some((l) => l.id === 'ledger_personal');
+      remappedLedgerId = hadGeneric ? `ledger_${session.user.id}` : undefined;
+      payload = deduplicateClientAccounts(
+        remapGenericDefaultLedger(rawSnap, session.user.id)
+      );
     }
 
-    const payload = deduplicateClientAccounts(
-      remapGenericDefaultLedger(rawSnap, session.user.id)
-    );
-    if (Platform.OS === 'web' && (rawSnap.ledgers.some((l) => l.id === 'ledger_personal') || payload.accounts.length !== rawSnap.accounts.length)) {
-      await replaceWebSnapshot(payload);
+    if (remappedLedgerId) {
+      await AsyncStorage.setItem(STORAGE_KEY_ACTIVE_LEDGER, remappedLedgerId);
     }
 
     const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/sync`, {
@@ -328,11 +381,21 @@ export async function syncWithNeonDb(): Promise<NeonSyncResult> {
       throw new Error(json.error ?? 'NeonDB sync failed.');
     }
 
+    // If a local mutation occurred while the push was in flight, push the newer local state too
+    if (localMutationEpoch !== pushStartEpoch) {
+      const retryRes = await executeSyncWithNeonDb();
+      return {
+        ...retryRes,
+        activeLedgerId: retryRes.activeLedgerId ?? remappedLedgerId,
+      };
+    }
+
     const syncedAt = json.serverTime ?? Date.now();
     await AsyncStorage.setItem(SYNC_CURSOR_KEY, String(syncedAt));
     return {
       status: 'synced',
       pushedCount: json.pushedCount ?? 0,
+      activeLedgerId: remappedLedgerId,
       syncedAt,
       message: `Synced ${json.pushedCount ?? 0} record(s) to NeonDB for ${session.user.email}.`,
     };
@@ -375,6 +438,7 @@ export async function pullAndHydrateFromNeonDb(options?: {
   }
 
   try {
+    const pullStartEpoch = localMutationEpoch;
     const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/sync?since=0`, {
       method: 'GET',
       headers: {
@@ -384,6 +448,15 @@ export async function pullAndHydrateFromNeonDb(options?: {
     const json = (await res.json()) as CloudSyncSnapshot & { error?: string };
     if (!res.ok) {
       throw new Error(json.error ?? `NeonDB pull failed (${res.status}).`);
+    }
+
+    if (localMutationEpoch !== pullStartEpoch) {
+      return {
+        status: 'synced',
+        pushedCount: 0,
+        skippedStalePull: true,
+        message: 'Skipped stale cloud pull to preserve newer local changes.',
+      };
     }
 
     const cloud = deduplicateClientAccounts({

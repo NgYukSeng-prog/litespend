@@ -176,9 +176,9 @@ export function AppHeader({
         Platform.OS === 'web'
           ? ({
               paddingTop: 'max(12px, env(safe-area-inset-top))',
-              backgroundColor: '#FAF6F2',
+              backgroundColor: theme.colors.background,
             } as any)
-          : undefined,
+          : { backgroundColor: theme.colors.background },
       ]}
     >
       <View style={styles.brandLeft}>
