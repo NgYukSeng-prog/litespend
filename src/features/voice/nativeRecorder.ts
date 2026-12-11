@@ -7,7 +7,7 @@
  */
 
 import { AudioModule, RecordingPresets, type AudioRecorder, type RecordingOptions } from 'expo-audio';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 
 export interface NativeRecordingResult {
   base64: string;
