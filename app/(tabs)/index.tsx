@@ -50,6 +50,7 @@ export default function HomeScreen() {
     entitlement,
     setActiveLedgerId,
     markPlannedPosted,
+    payRecurringBill,
     deleteTransaction,
   } = useAppData();
   const router = useRouter();
@@ -353,9 +354,13 @@ export default function HomeScreen() {
                         { showSign: true }
                       )}
                     </Text>
-                    {item.source === 'planned_transaction' && (
+                    {(item.source === 'planned_transaction' || item.source === 'recurring_template') && (
                       <Pressable
-                        onPress={() => void markPlannedPosted(item.sourceId)}
+                        onPress={() =>
+                          item.source === 'planned_transaction'
+                            ? void markPlannedPosted(item.sourceId)
+                            : void payRecurringBill(item.sourceId)
+                        }
                         hitSlop={6}
                         style={[
                           styles.postNowBtn,
@@ -370,7 +375,7 @@ export default function HomeScreen() {
                       >
                         <CheckCircle2 size={14} color={theme.colors.accent} />
                         <Text style={{ fontSize: 11, fontWeight: '700', color: theme.colors.accent }}>
-                          Paid
+                          {item.source === 'planned_transaction' ? 'Paid' : 'Pay'}
                         </Text>
                       </Pressable>
                     )}

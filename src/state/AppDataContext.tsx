@@ -81,7 +81,11 @@ import {
   syncWithNeonDb,
   type NeonSyncResult,
 } from '../sync/neonSyncEngine';
-import { createId } from '../utils/id';
+import { createId, getTodayIso } from '../utils/id';
+import {
+  buildManualPayRecurringPayload,
+  buildRecurringDueTransactions,
+} from '../domain/accounting/recurringBilling';
 
 const STORAGE_KEY_ONBOARDED = '@litespend/onboarded_v1';
 const STORAGE_KEY_ACTIVE_LEDGER = '@litespend/active_ledger_id';
@@ -155,6 +159,8 @@ interface AppDataContextValue {
   saveLedger: (ledger: Ledger) => Promise<void>;
   saveBudget: (budget: Budget) => Promise<void>;
   saveRecurringTemplate: (tpl: RecurringTemplate) => Promise<void>;
+  payRecurringBill: (templateId: string) => Promise<void>;
+  deleteRecurringTemplate: (templateId: string) => Promise<void>;
   saveExchangeRate: (rate: ExchangeRate) => Promise<void>;
   toggleDevPro: (enabled: boolean) => Promise<void>;
   recordVoiceTrialUse: () => Promise<void>;
@@ -340,6 +346,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           }
         }
         await loadForLedger(resolvedLedgerId);
+        await processDueRecurringBills(resolvedLedgerId);
 
         if (storedAuth?.mode === 'neondb') {
           const refreshedSession = await refreshAuthSessionFromServer();
@@ -361,6 +368,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
               activeLedgerIdRef.current = targetLedgerId;
               setActiveLedgerIdState(targetLedgerId);
               await loadForLedger(targetLedgerId);
+              await processDueRecurringBills(targetLedgerId);
             }
           }
         }
@@ -642,16 +650,192 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     [loadForLedger, triggerAutoSync]
   );
 
+  const processDueRecurringBills = useCallback(
+    async (ledgerId: string) => {
+      const todayIso = getTodayIso();
+      let dueTxs: Transaction[] = [];
+      let updatedTpls: RecurringTemplate[] = [];
+
+      if (useWebFallbackRef.current) {
+        const snap = await readWebSnapshot();
+        const templates = snap.recurringTemplates.filter(
+          (r) => r.deletedAt === null && r.ledgerId === ledgerId
+        );
+        const txs = snap.transactions.filter(
+          (t) => t.deletedAt === null && t.ledgerId === ledgerId
+        );
+        const res = buildRecurringDueTransactions({
+          templates,
+          existingTransactions: txs,
+          todayIso,
+        });
+        dueTxs = res.transactionsToPost;
+        updatedTpls = res.updatedTemplates;
+        if (dueTxs.length === 0 && updatedTpls.length === 0) return;
+
+        bumpLocalMutationEpoch();
+        if (dueTxs.length > 0) {
+          await webCreateTransactions(dueTxs);
+        }
+        for (const tpl of updatedTpls) {
+          await webUpsertRecurring(tpl);
+        }
+      } else {
+        const db = await getDatabase();
+        const [templates, txs] = await Promise.all([
+          listRecurringTemplates(db, ledgerId),
+          listTransactions(db, ledgerId),
+        ]);
+        const res = buildRecurringDueTransactions({
+          templates,
+          existingTransactions: txs,
+          todayIso,
+        });
+        dueTxs = res.transactionsToPost;
+        updatedTpls = res.updatedTemplates;
+        if (dueTxs.length === 0 && updatedTpls.length === 0) return;
+
+        bumpLocalMutationEpoch();
+        if (dueTxs.length > 0) {
+          const withAccounts: Transaction[] = [];
+          for (const tx of dueTxs) {
+            const resolvedAccountId = await ensureNativeLedgerAccount(
+              db,
+              tx.ledgerId,
+              tx.currency,
+              tx.accountId
+            );
+            withAccounts.push({ ...tx, accountId: resolvedAccountId });
+          }
+          await commitTransactionBatchAtomic(db, withAccounts);
+        }
+        for (const tpl of updatedTpls) {
+          await upsertRecurringTemplate(db, tpl);
+        }
+      }
+
+      await loadForLedger(ledgerId);
+      triggerAutoSync();
+    },
+    [ensureNativeLedgerAccount, loadForLedger, triggerAutoSync]
+  );
+
   const saveRecurringTemplate = useCallback(
     async (tpl: RecurringTemplate) => {
       bumpLocalMutationEpoch();
+      const ledgerId = tpl.ledgerId || activeLedgerIdRef.current;
       if (useWebFallbackRef.current) {
-        await webUpsertRecurring(tpl);
+        const snap = await readWebSnapshot();
+        const existingAcc = snap.accounts.find(
+          (a) => a.ledgerId === ledgerId && a.deletedAt === null
+        );
+        let accountId = tpl.accountId || existingAcc?.id || '';
+        if (!accountId) {
+          const now = Date.now();
+          const created: Account = {
+            id: `acc_primary_${ledgerId}`,
+            ledgerId,
+            name: 'Main Balance',
+            type: 'cash',
+            currency: tpl.currency,
+            balanceMinor: 0,
+            statementDay: null,
+            dueDay: null,
+            creditLimitMinor: null,
+            isPrimary: true,
+            icon: 'wallet',
+            color: '#7CC4A8',
+            createdAt: now,
+            updatedAt: now,
+            deletedAt: null,
+          };
+          await webUpsertAccount(created);
+          accountId = created.id;
+        }
+        await webUpsertRecurring({ ...tpl, ledgerId, accountId });
       } else {
         const db = await getDatabase();
-        await upsertRecurringTemplate(db, tpl);
+        const accountId = await ensureNativeLedgerAccount(
+          db,
+          ledgerId,
+          tpl.currency,
+          tpl.accountId
+        );
+        await upsertRecurringTemplate(db, { ...tpl, ledgerId, accountId });
       }
       await loadForLedger(activeLedgerIdRef.current);
+      triggerAutoSync();
+    },
+    [ensureNativeLedgerAccount, loadForLedger, triggerAutoSync]
+  );
+
+  const payRecurringBill = useCallback(
+    async (templateId: string) => {
+      const ledgerId = activeLedgerIdRef.current;
+      const todayIso = getTodayIso();
+      let target: RecurringTemplate | undefined;
+
+      if (useWebFallbackRef.current) {
+        const snap = await readWebSnapshot();
+        target = snap.recurringTemplates.find(
+          (r) => r.id === templateId && r.deletedAt === null
+        );
+        if (!target) return;
+        const { transaction, updatedTemplate } = buildManualPayRecurringPayload(target, todayIso);
+        bumpLocalMutationEpoch();
+        await webCreateTransactions([transaction]);
+        await webUpsertRecurring(updatedTemplate);
+      } else {
+        const db = await getDatabase();
+        const templates = await listRecurringTemplates(db, ledgerId);
+        target = templates.find((r) => r.id === templateId && r.deletedAt === null);
+        if (!target) return;
+        const { transaction, updatedTemplate } = buildManualPayRecurringPayload(target, todayIso);
+        bumpLocalMutationEpoch();
+        const resolvedAccountId = await ensureNativeLedgerAccount(
+          db,
+          transaction.ledgerId,
+          transaction.currency,
+          transaction.accountId
+        );
+        await createTransactionAtomic(db, { ...transaction, accountId: resolvedAccountId });
+        await upsertRecurringTemplate(db, updatedTemplate);
+      }
+
+      await loadForLedger(ledgerId);
+      triggerAutoSync();
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    },
+    [ensureNativeLedgerAccount, loadForLedger, triggerAutoSync]
+  );
+
+  const deleteRecurringTemplate = useCallback(
+    async (templateId: string) => {
+      const ledgerId = activeLedgerIdRef.current;
+      const now = Date.now();
+      bumpLocalMutationEpoch();
+
+      if (useWebFallbackRef.current) {
+        const snap = await readWebSnapshot();
+        const target = snap.recurringTemplates.find(
+          (r) => r.id === templateId && r.deletedAt === null
+        );
+        if (!target) return;
+        await webUpsertRecurring({ ...target, isActive: false, deletedAt: now, updatedAt: now });
+      } else {
+        const db = await getDatabase();
+        const templates = await listRecurringTemplates(db, ledgerId);
+        const target = templates.find((r) => r.id === templateId && r.deletedAt === null);
+        if (!target) return;
+        await upsertRecurringTemplate(db, {
+          ...target,
+          isActive: false,
+          deletedAt: now,
+          updatedAt: now,
+        });
+      }
+
+      await loadForLedger(ledgerId);
       triggerAutoSync();
     },
     [loadForLedger, triggerAutoSync]
@@ -973,6 +1157,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       saveLedger,
       saveBudget,
       saveRecurringTemplate,
+      payRecurringBill,
+      deleteRecurringTemplate,
       saveExchangeRate,
       toggleDevPro,
       recordVoiceTrialUse,
@@ -1016,6 +1202,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       saveLedger,
       saveBudget,
       saveRecurringTemplate,
+      payRecurringBill,
+      deleteRecurringTemplate,
       saveExchangeRate,
       toggleDevPro,
       recordVoiceTrialUse,
