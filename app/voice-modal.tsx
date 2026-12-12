@@ -813,11 +813,7 @@ export default function VoiceModal() {
                 onFocus={() => setTranscriptFocused(true)}
                 onBlur={() => setTranscriptFocused(false)}
                 multiline
-                placeholder={
-                  isRecordingActive
-                    ? "Recording your voice... Tap Stop when you're done."
-                    : 'Type an expense (e.g. Coffee 6.50, lunch 15.50) or tap Speak...'
-                }
+                placeholder="Or type: Coffee 6.50, lunch 15.50..."
                 placeholderTextColor={theme.colors.textMuted}
                 style={[styles.transcriptBox, { color: theme.colors.textPrimary }]}
               />
