@@ -113,7 +113,6 @@ export default function VoiceModal() {
   const [isLiveListening, setIsLiveListening] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [categoryPickerDraftId, setCategoryPickerDraftId] = useState<string | null>(null);
-  const [transcriptFocused, setTranscriptFocused] = useState(false);
 
   const audioRecorder = useAudioRecorder(MONO_VOICE_RECORDING_OPTIONS);
   const recorderState = useAudioRecorderState(audioRecorder, 150);
@@ -611,51 +610,19 @@ export default function VoiceModal() {
     return `${m}:${s}`;
   };
 
-  const hasTranscriptText = transcriptInput.trim().length > 0;
-  const isRecordingActive = isLiveListening || recorderState.isRecording;
-
   return (
-    <View
-      style={[
-        styles.backdrop,
-        Platform.OS === 'web'
-          ? ({ minHeight: '100dvh', width: '100%' } as any)
-          : undefined,
-      ]}
-    >
-      <Pressable
-        onPress={safeDismiss}
-        accessibilityLabel="Dismiss voice logger"
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            backgroundColor:
-              theme.mode === 'dark' ? 'rgba(0, 0, 0, 0.50)' : 'rgba(15, 23, 42, 0.28)',
-          },
-          Platform.OS === 'web'
-            ? ({
-                backdropFilter: 'blur(12px)',
-                WebkitBackdropFilter: 'blur(12px)',
-              } as any)
-            : undefined,
-        ]}
-      />
+    <View style={styles.backdrop}>
       <SafeAreaView
         style={[
           styles.sheet,
           {
             backgroundColor: theme.colors.background,
-            borderTopLeftRadius: 28,
-            borderTopRightRadius: 28,
-            borderTopColor: theme.colors.border,
-            borderTopWidth: 1,
+            borderTopLeftRadius: theme.radii.sheet,
+            borderTopRightRadius: theme.radii.sheet,
           },
         ]}
         edges={['bottom']}
       >
-        {/* Subtle Centered Grabber Pill */}
-        <View style={[styles.grabberPill, { backgroundColor: theme.colors.border }]} />
-
         {/* Sheet Header */}
         <View style={styles.sheetHeader}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -664,7 +631,7 @@ export default function VoiceModal() {
               AI Voice Logger
             </Text>
           </View>
-          <Pressable onPress={safeDismiss} hitSlop={10} accessibilityLabel="Close voice logger">
+          <Pressable onPress={safeDismiss} hitSlop={10}>
             <X size={22} color={theme.colors.textPrimary} />
           </Pressable>
         </View>
@@ -744,51 +711,38 @@ export default function VoiceModal() {
             )}
 
             <VoiceWaveform
-              isRecording={isRecordingActive}
+              isRecording={isLiveListening || recorderState.isRecording}
               level={meterLevel}
-              color={isRecordingActive ? '#F4977E' : theme.colors.voiceMicBg}
+              color={theme.colors.voiceMicBg}
             />
 
             <Text style={[styles.timerText, { color: theme.colors.textPrimary }]}>
-              {isRecordingActive
-                ? `Listening… ${formatTimer(elapsedSec)}`
-                : 'Tap Speak & talk naturally · EN / 中文 / BM'}
+              {isLiveListening || recorderState.isRecording
+                ? canUseOnlineWavRecorder
+                  ? `Recording… tap Stop when done (${formatTimer(elapsedSec)})`
+                  : `Listening… pause 2s when finished (${formatTimer(elapsedSec)})`
+                : 'Tap Speak and talk naturally (EN / 中文 / BM)'}
             </Text>
 
-            <View
+            <TextInput
+              value={transcriptInput}
+              onChangeText={setTranscriptInput}
+              multiline
+              placeholder="Words appear here as you speak (or type directly: e.g. Coffee 6.50, lunch 15.50 on e-wallet)…"
+              placeholderTextColor={theme.colors.textMuted}
               style={[
-                styles.transcriptWrap,
+                styles.transcriptBox,
                 {
                   backgroundColor: theme.colors.surface,
-                  borderColor: transcriptFocused ? theme.colors.accent : theme.colors.border,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.textPrimary,
                   borderRadius: theme.radii.input,
                 },
               ]}
-            >
-              <TextInput
-                value={transcriptInput}
-                onChangeText={setTranscriptInput}
-                onFocus={() => setTranscriptFocused(true)}
-                onBlur={() => setTranscriptFocused(false)}
-                multiline
-                placeholder="Speak or type here (e.g. Coffee 6.50, lunch 15.50)…"
-                placeholderTextColor={theme.colors.textMuted}
-                style={[styles.transcriptBox, { color: theme.colors.textPrimary }]}
-              />
-              {hasTranscriptText && (
-                <Pressable
-                  onPress={() => setTranscriptInput('')}
-                  hitSlop={8}
-                  accessibilityLabel="Clear transcript"
-                  style={[styles.clearTextBtn, { backgroundColor: theme.colors.surfaceMuted }]}
-                >
-                  <X size={13} color={theme.colors.textMuted} />
-                </Pressable>
-              )}
-            </View>
+            />
 
             <View style={styles.controlsRow}>
-              {!isRecordingActive ? (
+              {!isLiveListening && !recorderState.isRecording ? (
                 <>
                   <Pressable
                     onPress={handleStartRecording}
@@ -805,28 +759,15 @@ export default function VoiceModal() {
                     style={[
                       styles.recordBtn,
                       {
-                        backgroundColor: hasTranscriptText
-                          ? theme.colors.accentSoft
-                          : theme.colors.surface,
-                        borderColor: hasTranscriptText
-                          ? theme.colors.accent
-                          : theme.colors.border,
+                        backgroundColor: theme.colors.surface,
+                        borderColor: theme.colors.border,
                         borderWidth: 1,
                         borderRadius: theme.radii.button,
-                        opacity: hasTranscriptText ? 1 : 0.6,
                       },
                     ]}
                   >
-                    <Sparkles
-                      size={16}
-                      color={hasTranscriptText ? theme.colors.accent : theme.colors.textMuted}
-                    />
-                    <Text
-                      style={{
-                        fontWeight: '800',
-                        color: hasTranscriptText ? theme.colors.accent : theme.colors.textPrimary,
-                      }}
-                    >
+                    <Sparkles size={17} color="#3D9970" />
+                    <Text style={{ fontWeight: '800', color: theme.colors.textPrimary }}>
                       Extract
                     </Text>
                   </Pressable>
@@ -841,18 +782,14 @@ export default function VoiceModal() {
                         { backgroundColor: '#F4977E', borderRadius: theme.radii.button },
                       ]}
                     >
-                      <Text style={styles.primaryBtnText}>Stop</Text>
+                      <Text style={styles.primaryBtnText}>Stop & Extract</Text>
                     </Pressable>
                   )}
                   <Pressable
                     onPress={cleanupAllCapture}
                     style={[
                       styles.cancelListeningBtn,
-                      {
-                        backgroundColor: theme.colors.surface,
-                        borderColor: theme.colors.border,
-                        borderRadius: theme.radii.button,
-                      },
+                      { borderColor: theme.colors.border, borderRadius: theme.radii.button },
                     ]}
                   >
                     <Text style={{ fontWeight: '700', color: theme.colors.textSecondary }}>
@@ -863,10 +800,10 @@ export default function VoiceModal() {
               )}
             </View>
 
-            {/* Compact 1-Tap Examples */}
-            <View style={{ gap: 5, marginTop: 2 }}>
-              <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: theme.colors.textMuted }}>
-                OR TRY AN EXAMPLE
+            {/* Quick 1-Tap Examples */}
+            <View style={{ gap: 6, marginTop: 4 }}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: theme.colors.textMuted }}>
+                OR TRY AN EXAMPLE:
               </Text>
               {SAMPLE_PHRASES.map((phrase, i) => (
                 <Pressable
@@ -898,7 +835,7 @@ export default function VoiceModal() {
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color={theme.colors.voiceMicBg} />
             <Text style={[styles.heroTitle, { color: theme.colors.textPrimary }]}>
-              Extracting…
+              Organizing your records…
             </Text>
             <Text style={[styles.heroSub, { color: theme.colors.textSecondary }]}>
               Detecting amounts, categories, wallets, and dates.
@@ -1243,33 +1180,20 @@ export default function VoiceModal() {
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.48)',
     justifyContent: 'flex-end',
   },
   sheet: {
-    width: '100%',
-    minHeight: 380,
-    maxHeight: '88%',
-    paddingTop: 10,
-    zIndex: 1,
-    shadowColor: '#000',
-    shadowOpacity: 0.14,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: -4 },
-    elevation: 16,
-  },
-  grabberPill: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    alignSelf: 'center',
-    marginBottom: 8,
+    maxHeight: '92%',
+    minHeight: '64%',
+    paddingTop: 16,
   },
   sheetHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 20,
-    paddingBottom: 8,
+    paddingBottom: 12,
   },
   sheetTitle: { fontSize: 18, fontWeight: '800' },
   centerBox: {
@@ -1287,37 +1211,20 @@ const styles = StyleSheet.create({
   },
   heroTitle: { fontSize: 20, fontWeight: '800', textAlign: 'center' },
   heroSub: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
-  recordingBody: { paddingHorizontal: 18, paddingBottom: 18, gap: 10 },
+  recordingBody: { paddingHorizontal: 20, paddingBottom: 24, gap: 14 },
   trialStrip: {
     alignSelf: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 5,
+    paddingVertical: 6,
   },
   errorBox: { flexDirection: 'row', gap: 8, padding: 10, alignItems: 'center' },
-  timerText: { textAlign: 'center', fontSize: 13, fontWeight: '700' },
-  transcriptWrap: {
-    borderWidth: 1.5,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingLeft: 12,
-    paddingRight: 8,
-    paddingVertical: 8,
-    gap: 6,
-  },
+  timerText: { textAlign: 'center', fontSize: 15, fontWeight: '700' },
   transcriptBox: {
-    flex: 1,
-    minHeight: 62,
+    borderWidth: 1,
+    padding: 12,
+    minHeight: 78,
     fontSize: 16,
     textAlignVertical: 'top',
-    padding: 0,
-  },
-  clearTextBtn: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
   },
   controlsRow: { flexDirection: 'row', gap: 10 },
   recordBtn: {
@@ -1326,16 +1233,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 13,
+    paddingVertical: 14,
   },
   cancelListeningBtn: {
     flex: 1,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 13,
+    paddingVertical: 14,
   },
-  exampleChip: { borderWidth: 1, paddingHorizontal: 11, paddingVertical: 8 },
+  exampleChip: { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10 },
   primaryBtn: {
     paddingVertical: 14,
     paddingHorizontal: 16,
