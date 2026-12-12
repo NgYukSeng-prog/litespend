@@ -79,9 +79,15 @@ const TYPE_LABELS: Record<TransactionType, string> = {
 };
 const TYPE_CYCLE: TransactionType[] = ['expense', 'income', 'transfer', 'reimbursement'];
 
-const SAMPLE_PHRASES = [
-  'Spent 15.50 on lunch with e-wallet, and 42 for transport on credit card',
-  'Coffee 6.50, groceries 38, and John paid me back 20 for dinner yesterday',
+const SAMPLE_PHRASES: Array<{ icon: string; text: string }> = [
+  {
+    icon: '🍜',
+    text: 'Spent 15.50 on lunch with e-wallet, and 42 for transport on credit card',
+  },
+  {
+    icon: '☕',
+    text: 'Coffee 6.50, groceries 38, and John paid me back 20 for dinner yesterday',
+  },
 ];
 
 export default function VoiceModal() {
@@ -113,6 +119,7 @@ export default function VoiceModal() {
   const [isLiveListening, setIsLiveListening] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [categoryPickerDraftId, setCategoryPickerDraftId] = useState<string | null>(null);
+  const [transcriptFocused, setTranscriptFocused] = useState(false);
 
   const audioRecorder = useAudioRecorder(MONO_VOICE_RECORDING_OPTIONS);
   const recorderState = useAudioRecorderState(audioRecorder, 150);
@@ -605,34 +612,68 @@ export default function VoiceModal() {
   };
 
   const formatTimer = (sec: number) => {
-    const m = String(Math.floor(sec / 60)).padStart(2, '0');
+    const m = Math.floor(sec / 60);
     const s = String(sec % 60).padStart(2, '0');
     return `${m}:${s}`;
   };
 
+  const hasTranscriptText = transcriptInput.trim().length > 0;
+  const isRecordingActive = isLiveListening || recorderState.isRecording;
+
   return (
     <View style={styles.backdrop}>
+      <Pressable
+        onPress={safeDismiss}
+        accessibilityLabel="Dismiss voice logger"
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            backgroundColor:
+              theme.mode === 'dark' ? 'rgba(0, 0, 0, 0.65)' : 'rgba(15, 23, 42, 0.42)',
+          },
+        ]}
+      />
       <SafeAreaView
         style={[
           styles.sheet,
           {
             backgroundColor: theme.colors.background,
-            borderTopLeftRadius: theme.radii.sheet,
-            borderTopRightRadius: theme.radii.sheet,
+            borderTopLeftRadius: 28,
+            borderTopRightRadius: 28,
+            borderTopColor: theme.colors.border,
+            borderLeftColor: theme.colors.border,
+            borderRightColor: theme.colors.border,
+            borderWidth: 1,
+            borderBottomWidth: 0,
           },
         ]}
         edges={['bottom']}
       >
+        {/* Subtle Centered Top Drag Handle */}
+        <View style={[styles.dragHandle, { backgroundColor: theme.colors.border }]} />
+
         {/* Sheet Header */}
         <View style={styles.sheetHeader}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Sparkles size={18} color={theme.colors.voiceMicBg} />
-            <Text style={[styles.sheetTitle, { color: theme.colors.textPrimary }]}>
-              AI Voice Logger
-            </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={[styles.headerBadge, { backgroundColor: theme.colors.accentSoft }]}>
+              <Sparkles size={17} color={theme.colors.accent} />
+            </View>
+            <View>
+              <Text style={[styles.sheetTitle, { color: theme.colors.textPrimary }]}>
+                AI Voice Logger
+              </Text>
+              <Text style={{ fontSize: 11, fontWeight: '600', color: theme.colors.textMuted }}>
+                EN · 中文 · BM auto-detect
+              </Text>
+            </View>
           </View>
-          <Pressable onPress={safeDismiss} hitSlop={10}>
-            <X size={22} color={theme.colors.textPrimary} />
+          <Pressable
+            onPress={safeDismiss}
+            hitSlop={10}
+            accessibilityLabel="Close voice logger"
+            style={[styles.closeCircle, { backgroundColor: theme.colors.surfaceMuted }]}
+          >
+            <X size={17} color={theme.colors.textPrimary} />
           </Pressable>
         </View>
 
@@ -710,46 +751,91 @@ export default function VoiceModal() {
               </View>
             )}
 
-            <VoiceWaveform
-              isRecording={isLiveListening || recorderState.isRecording}
-              level={meterLevel}
-              color={theme.colors.voiceMicBg}
-            />
-
-            <Text style={[styles.timerText, { color: theme.colors.textPrimary }]}>
-              {isLiveListening || recorderState.isRecording
-                ? canUseOnlineWavRecorder
-                  ? `Recording… tap Stop when done (${formatTimer(elapsedSec)})`
-                  : `Listening… pause 2s when finished (${formatTimer(elapsedSec)})`
-                : 'Tap Speak and talk naturally (EN / 中文 / BM)'}
-            </Text>
-
-            <TextInput
-              value={transcriptInput}
-              onChangeText={setTranscriptInput}
-              multiline
-              placeholder="Words appear here as you speak (or type directly: e.g. Coffee 6.50, lunch 15.50 on e-wallet)…"
-              placeholderTextColor={theme.colors.textMuted}
+            {/* Hero Voice Stage Card */}
+            <View
               style={[
-                styles.transcriptBox,
+                styles.voiceStageCard,
                 {
                   backgroundColor: theme.colors.surface,
-                  borderColor: theme.colors.border,
-                  color: theme.colors.textPrimary,
-                  borderRadius: theme.radii.input,
+                  borderColor: isRecordingActive ? '#F4977E' : theme.colors.border,
                 },
               ]}
-            />
+            >
+              <VoiceWaveform
+                isRecording={isRecordingActive}
+                level={meterLevel}
+                color={isRecordingActive ? '#F4977E' : '#7CC4A8'}
+              />
 
+              <View
+                style={[
+                  styles.statusPill,
+                  {
+                    backgroundColor: isRecordingActive
+                      ? 'rgba(239, 68, 68, 0.12)'
+                      : theme.colors.surfaceMuted,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.statusDot,
+                    { backgroundColor: isRecordingActive ? '#EF4444' : '#7CC4A8' },
+                  ]}
+                />
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: '800',
+                    color: isRecordingActive ? '#EF4444' : theme.colors.textSecondary,
+                  }}
+                >
+                  {isRecordingActive
+                    ? `Listening… ${formatTimer(elapsedSec)}`
+                    : 'Ready to listen'}
+                </Text>
+              </View>
+            </View>
+
+            {/* Refined Transcript / Manual Input Box */}
+            <View
+              style={[
+                styles.transcriptWrap,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: transcriptFocused ? theme.colors.accent : theme.colors.border,
+                },
+              ]}
+            >
+              <TextInput
+                value={transcriptInput}
+                onChangeText={setTranscriptInput}
+                onFocus={() => setTranscriptFocused(true)}
+                onBlur={() => setTranscriptFocused(false)}
+                multiline
+                placeholder="Words appear here as you speak (or type: Coffee 6.50, lunch 15.50)…"
+                placeholderTextColor={theme.colors.textMuted}
+                style={[styles.transcriptBox, { color: theme.colors.textPrimary }]}
+              />
+              {hasTranscriptText && (
+                <Pressable
+                  onPress={() => setTranscriptInput('')}
+                  hitSlop={8}
+                  accessibilityLabel="Clear transcript"
+                  style={[styles.clearTextBtn, { backgroundColor: theme.colors.surfaceMuted }]}
+                >
+                  <X size={13} color={theme.colors.textMuted} />
+                </Pressable>
+              )}
+            </View>
+
+            {/* Primary Action Area */}
             <View style={styles.controlsRow}>
-              {!isLiveListening && !recorderState.isRecording ? (
+              {!isRecordingActive ? (
                 <>
                   <Pressable
                     onPress={handleStartRecording}
-                    style={[
-                      styles.recordBtn,
-                      { backgroundColor: '#7CC4A8', borderRadius: theme.radii.button },
-                    ]}
+                    style={[styles.recordBtn, styles.speakBtnElevation, { backgroundColor: '#7CC4A8' }]}
                   >
                     <Mic size={18} color="#FFFFFF" />
                     <Text style={styles.primaryBtnText}>Speak</Text>
@@ -759,15 +845,28 @@ export default function VoiceModal() {
                     style={[
                       styles.recordBtn,
                       {
-                        backgroundColor: theme.colors.surface,
-                        borderColor: theme.colors.border,
+                        backgroundColor: hasTranscriptText
+                          ? theme.colors.accentSoft
+                          : theme.colors.surface,
+                        borderColor: hasTranscriptText
+                          ? theme.colors.accent
+                          : theme.colors.border,
                         borderWidth: 1,
-                        borderRadius: theme.radii.button,
+                        opacity: hasTranscriptText ? 1 : 0.6,
                       },
                     ]}
                   >
-                    <Sparkles size={17} color="#3D9970" />
-                    <Text style={{ fontWeight: '800', color: theme.colors.textPrimary }}>
+                    <Sparkles
+                      size={16}
+                      color={hasTranscriptText ? theme.colors.accent : theme.colors.textMuted}
+                    />
+                    <Text
+                      style={{
+                        fontWeight: '800',
+                        fontSize: 15,
+                        color: hasTranscriptText ? theme.colors.accent : theme.colors.textPrimary,
+                      }}
+                    >
                       Extract
                     </Text>
                   </Pressable>
@@ -777,19 +876,19 @@ export default function VoiceModal() {
                   {(canUseOnlineWavRecorder || Platform.OS !== 'web') && (
                     <Pressable
                       onPress={() => void stopAndParse()}
-                      style={[
-                        styles.recordBtn,
-                        { backgroundColor: '#F4977E', borderRadius: theme.radii.button },
-                      ]}
+                      style={[styles.recordBtn, styles.speakBtnElevation, { backgroundColor: '#EF4444' }]}
                     >
-                      <Text style={styles.primaryBtnText}>Stop & Extract</Text>
+                      <Text style={styles.primaryBtnText}>Stop</Text>
                     </Pressable>
                   )}
                   <Pressable
                     onPress={cleanupAllCapture}
                     style={[
                       styles.cancelListeningBtn,
-                      { borderColor: theme.colors.border, borderRadius: theme.radii.button },
+                      {
+                        backgroundColor: theme.colors.surface,
+                        borderColor: theme.colors.border,
+                      },
                     ]}
                   >
                     <Text style={{ fontWeight: '700', color: theme.colors.textSecondary }}>
@@ -800,29 +899,29 @@ export default function VoiceModal() {
               )}
             </View>
 
-            {/* Quick 1-Tap Examples */}
-            <View style={{ gap: 6, marginTop: 4 }}>
-              <Text style={{ fontSize: 11, fontWeight: '700', color: theme.colors.textMuted }}>
-                OR TRY AN EXAMPLE:
+            {/* Sleek Quick-Try Examples */}
+            <View style={{ gap: 6, marginTop: 2 }}>
+              <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.5, color: theme.colors.textMuted }}>
+                OR TRY AN EXAMPLE
               </Text>
-              {SAMPLE_PHRASES.map((phrase, i) => (
+              {SAMPLE_PHRASES.map((item, i) => (
                 <Pressable
                   key={i}
                   onPress={() => {
-                    setTranscriptInput(phrase);
-                    void stopAndParse(phrase);
+                    setTranscriptInput(item.text);
+                    void stopAndParse(item.text);
                   }}
                   style={[
                     styles.exampleChip,
                     {
                       backgroundColor: theme.colors.surfaceElevated,
                       borderColor: theme.colors.border,
-                      borderRadius: theme.radii.input,
                     },
                   ]}
                 >
-                  <Text style={{ fontSize: 12, color: theme.colors.textSecondary }}>
-                    “{phrase}”
+                  <Text style={{ fontSize: 14 }}>{item.icon}</Text>
+                  <Text style={{ flex: 1, fontSize: 12, color: theme.colors.textSecondary }}>
+                    “{item.text}”
                   </Text>
                 </Pressable>
               ))}
@@ -835,7 +934,7 @@ export default function VoiceModal() {
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color={theme.colors.voiceMicBg} />
             <Text style={[styles.heroTitle, { color: theme.colors.textPrimary }]}>
-              Organizing your records…
+              Extracting items…
             </Text>
             <Text style={[styles.heroSub, { color: theme.colors.textSecondary }]}>
               Detecting amounts, categories, wallets, and dates.
@@ -1180,13 +1279,21 @@ export default function VoiceModal() {
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.48)',
     justifyContent: 'flex-end',
   },
   sheet: {
+    width: '100%',
     maxHeight: '92%',
-    minHeight: '64%',
-    paddingTop: 16,
+    minHeight: '60%',
+    paddingTop: 10,
+    zIndex: 1,
+  },
+  dragHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 10,
   },
   sheetHeader: {
     flexDirection: 'row',
@@ -1195,7 +1302,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 12,
   },
-  sheetTitle: { fontSize: 18, fontWeight: '800' },
+  headerBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetTitle: { fontSize: 17, fontWeight: '800' },
   centerBox: {
     padding: 24,
     alignItems: 'center',
@@ -1211,20 +1332,58 @@ const styles = StyleSheet.create({
   },
   heroTitle: { fontSize: 20, fontWeight: '800', textAlign: 'center' },
   heroSub: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
-  recordingBody: { paddingHorizontal: 20, paddingBottom: 24, gap: 14 },
+  recordingBody: { paddingHorizontal: 18, paddingBottom: 22, gap: 12 },
   trialStrip: {
     alignSelf: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingVertical: 5,
   },
   errorBox: { flexDirection: 'row', gap: 8, padding: 10, alignItems: 'center' },
-  timerText: { textAlign: 'center', fontSize: 15, fontWeight: '700' },
-  transcriptBox: {
+  voiceStageCard: {
     borderWidth: 1,
-    padding: 12,
-    minHeight: 78,
+    borderRadius: 20,
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    gap: 10,
+    alignItems: 'center',
+  },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  transcriptWrap: {
+    borderWidth: 1.5,
+    borderRadius: 16,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingLeft: 14,
+    paddingRight: 10,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  transcriptBox: {
+    flex: 1,
+    minHeight: 58,
     fontSize: 16,
     textAlignVertical: 'top',
+    padding: 0,
+  },
+  clearTextBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
   },
   controlsRow: { flexDirection: 'row', gap: 10 },
   recordBtn: {
@@ -1234,15 +1393,32 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     paddingVertical: 14,
+    borderRadius: 999,
+  },
+  speakBtnElevation: {
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOpacity: 0.12,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
   },
   cancelListeningBtn: {
     flex: 1,
     borderWidth: 1,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 14,
   },
-  exampleChip: { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10 },
+  exampleChip: {
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   primaryBtn: {
     paddingVertical: 14,
     paddingHorizontal: 16,
