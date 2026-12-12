@@ -615,23 +615,31 @@ export default function VoiceModal() {
   const isRecordingActive = isLiveListening || recorderState.isRecording;
 
   return (
-    <Pressable
-      onPress={safeDismiss}
+    <View
       style={[
         styles.backdrop,
-        {
-          backgroundColor:
-            theme.mode === 'dark' ? 'rgba(0, 0, 0, 0.45)' : 'rgba(15, 23, 42, 0.25)',
-        },
         Platform.OS === 'web'
-          ? ({
-              backdropFilter: 'blur(12px)',
-              WebkitBackdropFilter: 'blur(12px)',
-            } as any)
+          ? ({ minHeight: '100dvh', width: '100%' } as any)
           : undefined,
       ]}
     >
-      <Pressable onPress={(e) => e.stopPropagation?.()} style={{ width: '100%' }}>
+      <Pressable
+        onPress={safeDismiss}
+        accessibilityLabel="Dismiss voice logger"
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            backgroundColor:
+              theme.mode === 'dark' ? 'rgba(0, 0, 0, 0.50)' : 'rgba(15, 23, 42, 0.28)',
+          },
+          Platform.OS === 'web'
+            ? ({
+                backdropFilter: 'blur(12px)',
+                WebkitBackdropFilter: 'blur(12px)',
+              } as any)
+            : undefined,
+        ]}
+      />
       <SafeAreaView
         style={[
           styles.sheet,
@@ -1228,8 +1236,7 @@ export default function VoiceModal() {
           </Modal>
         )}
       </SafeAreaView>
-      </Pressable>
-    </Pressable>
+    </View>
   );
 }
 
@@ -1239,8 +1246,11 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
+    width: '100%',
+    minHeight: 380,
     maxHeight: '88%',
     paddingTop: 10,
+    zIndex: 1,
     shadowColor: '#000',
     shadowOpacity: 0.14,
     shadowRadius: 16,
