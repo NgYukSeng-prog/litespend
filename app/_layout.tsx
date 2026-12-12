@@ -62,7 +62,11 @@ function RootNavigator() {
         />
         <Stack.Screen
           name="voice-modal"
-          options={{ presentation: 'transparentModal', animation: 'none' }}
+          options={{
+            presentation: 'transparentModal',
+            animation: 'none',
+            contentStyle: { backgroundColor: 'transparent' },
+          }}
         />
         <Stack.Screen
           name="auth-modal"
